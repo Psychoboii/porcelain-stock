@@ -14,6 +14,10 @@ const DOMAIN='porcelain.example.com';
 let sb=null,me=null,isAdmin=false,isLead=false,myName='',teams=[],people=[];
 const ROLE_NAME={admin:'Owner admin',lead:'Team admin',staff:'Staff'};
 const teamName=id=>(teams.find(t=>t.id===id)||{}).name||'';
+let prices={},linePrice={};
+const showPrices=()=>isAdmin||isLead;
+const money=x=>Number(x||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' EGP';
+async function loadPrices(){if(!showPrices())return;const {data}=await sb.from('prices').select('product_id,price_sqm');prices={};(data||[]).forEach(r=>prices[r.product_id]=num(r.price_sqm))}
 let products=[],orders=[],movesH=[],logs=[],qtxt='',grp='',pics={};
 let cart=[];try{cart=JSON.parse(lsGet('porcelain-cart')||'[]')}catch(e){cart=[]}
 
@@ -61,7 +65,7 @@ async function boot(session){
   const {data:prof}=await sb.from('profiles').select('*').eq('id',session.user.id).single();
   me={id:session.user.id,...(prof||{})};isAdmin=me.role==='admin';isLead=me.role==='lead';myName=me.full_name||me.username||'';
   document.body.classList.toggle('staff',!isAdmin);document.body.classList.toggle('plain',!isAdmin&&!isLead);
-  await loadTeams();
+  await loadTeams();await loadPrices();
   const tn=teamName(me.team_id);
   $('#who').textContent=`${myName||session.user.email} · ${ROLE_NAME[me.role]||'Staff'}${tn?' · '+tn:''}`;
   $('#tabRep').textContent=isAdmin?'Reports':isLead?'Team report':'My stock outs';
@@ -117,7 +121,7 @@ function render(){
   const list=all.filter(p=>(!grp||p.group===grp)&&(!fb||sp(p).body===fb)&&(!q||[p.name,p.code,p.loc,p.group,`${p.len}x${p.wid}`,...Object.values(sp(p))].join(' ').toLowerCase().includes(q)));
   $('#scope').textContent=grp?'Showing '+grp:'All sheets';
   $('#rows').innerHTML=list.slice(0,600).map(p=>{const b=stock(p);return `<tr>
-    <td class="first"><div class="tile">${swatch(p)}<div><button class="tname" data-info="${esc(p.id)}">${esc(p.name)}</button><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small>${specLine(p)?`<small class="spl">${esc(specLine(p))}</small>`:''}</div></div></td>
+    <td class="first"><div class="tile">${swatch(p)}<div><button class="tname" data-info="${esc(p.id)}">${esc(p.name)}</button><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small>${specLine(p)?`<small class="spl">${esc(specLine(p))}</small>`:''}${showPrices()&&prices[p.id]!=null?`<small class="prl">${money(prices[p.id])} / m²</small>`:''}</div></div></td>
     <td data-l="Size (cm)" style="white-space:nowrap">${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid):'—'}</td>
     <td class="n" data-l="m² / box">${f2(sqmBox(p))}</td>
     <td class="n ${p.min&&b<=p.min?'low':''}" data-l="Cartons">${f2(b)}</td>
@@ -196,6 +200,7 @@ function editDialog(p){
    <div class="two"><label>Length (cm)<input name="len" inputmode="decimal" value="${esc(p.len||'')}"></label><label>Width (cm)<input name="wid" inputmode="decimal" value="${esc(p.wid||'')}"></label><label>Pieces / carton<input name="pcs" inputmode="decimal" value="${esc(p.pcs||'')}"></label></div>
    <div class="two"><label>m² per carton<input name="sqmBox" inputmode="decimal" value="${p.sqmBox>0?esc(p.sqmBox):''}" placeholder="auto"></label><label>Cartons in stock now<input name="boxes" inputmode="numeric" value="${n?0:esc(stock(p))}"></label><label>Warn below (cartons)<input name="min" inputmode="numeric" value="${esc(p.min||'')}"></label></div>
    <div class="picbox"><span>Picture</span><div class="picrow"><div class="picprev" id="pp"></div><div class="picbtns"><label class="btn">Take or choose photo<input type="file" id="pf" accept="image/*" hidden></label><button type="button" class="btn" id="prm">Remove picture</button></div></div><small id="pmsg"></small></div>
+   <label>Price per m² (EGP), only you and team admins see it<input name="price" inputmode="decimal" value="${prices[p.id]!=null?esc(prices[p.id]):''}" placeholder="e.g. 650"></label>
    <details class="specbox"${Object.keys(sp(p)).length?'':' open'}><summary>Specifications</summary><div class="two">
     ${SPEC.map(([k,l])=>`<label>${esc(l)}<input name="sp_${k}" value="${esc(sp(p)[k]||'')}"${k==='body'?' list="bodyList"':k==='rectified'?' list="ynList"':''}></label>`).join('')}
     <datalist id="bodyList">${BODIES.map(b=>`<option value="${b}">`).join('')}</datalist><datalist id="ynList"><option value="Yes"><option value="No"></datalist></div></details>
@@ -224,6 +229,8 @@ function editDialog(p){
       o.pic=sb.storage.from('tile-pics').getPublicUrl(path).data.publicUrl}
     else o.pic=picVal||'';
     const {error}=await sb.from('products').upsert(toDb(o));if(error){$('#ee').textContent='Could not save: '+error.message;return}
+    {const pv=clean(fm.price.value).replace(/,/g,'');if(pv===''){if(prices[o.id]!=null){await sb.from('prices').delete().eq('product_id',o.id);delete prices[o.id]}}
+     else if(!isNaN(+pv)&&+pv>=0&&+pv!==prices[o.id]){const {error:pe}=await sb.from('prices').upsert({product_id:o.id,price_sqm:+pv,updated_at:new Date().toISOString()});if(pe){$('#ee').textContent='Tile saved, but the price was not: '+pe.message;return}prices[o.id]=+pv}}
     await addLog(n?'add':'edit',(n?'Added ':'Edited ')+o.name,was?[was]:[],n?[o.id]:[]);
     const i=products.findIndex(x=>x.id===o.id);i<0?products.push(o):products[i]=o;render();loadHistory();close()});
   $('#delB')?.addEventListener('click',async()=>{const b=$('#delB');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete';return}
@@ -316,14 +323,17 @@ async function loadReport(){
   if(per==='today'){const d=new Date();d.setHours(0,0,0,0);q=q.gte('created_at',d.toISOString())}
   else if(per!=='all')q=q.gte('created_at',new Date(Date.now()-num(per)*864e5).toISOString());
   const {data,error}=await q;if(error){note('Could not load the report: '+error.message);return}
-  orders=data||[];renderReport();
+  orders=data||[];linePrice={};
+  if(showPrices()&&orders.length){const ids=orders.map(o=>o.id);
+    for(let i=0;i<ids.length;i+=150){const {data:lp}=await sb.from('order_prices').select('item_id,price_sqm,amount').in('order_id',ids.slice(i,i+150));(lp||[]).forEach(r=>linePrice[r.item_id]={p:num(r.price_sqm),a:num(r.amount)})}}
+  renderReport();
 }
 // one row per tile line, newest first, undone lines left out
 const teamOk=o=>{const t=isAdmin?$('#rpt').value:'';return !t||(t==='none'?!o.team_id:o.team_id===t)};
 function reportRows(){
   const who=$('#rpp').value,rows=[];
   orders.forEach(o=>{if(!teamOk(o))return;if(who&&clean(o.taken_by).toLowerCase()!==who)return;
-    (o.order_items||[]).forEach(i=>{if(!i.undone)rows.push({...i,t:o.created_at,order:o.id,ocode:o.code,by:o.taken_by,for:o.customer,phone:o.phone,addr:o.address,note:o.note,uid:o.user_id})})});
+    (o.order_items||[]).forEach(i=>{if(!i.undone)rows.push({...i,lp:linePrice[i.id],t:o.created_at,team:o.team_id,order:o.id,ocode:o.code,by:o.taken_by,for:o.customer,phone:o.phone,addr:o.address,note:o.note,uid:o.user_id})})});
   return rows;
 }
 function orderGroups(){const who=$('#rpp').value;
@@ -335,14 +345,18 @@ function renderReport(){
   $('#rpp').hidden=!isAdmin&&!isLead;
   $('#rpp').innerHTML='<option value="">Everyone</option>'+names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('');
   const rows=reportRows(),sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0),gs=orderGroups();
-  $('#rpSum').innerHTML=`<div class="stat"><span>m² taken out</span><b>${f2(sq)}</b></div><div class="stat"><span>Cartons</span><b>${f2(bx)}</b></div><div class="stat"><span>Orders</span><b>${gs.length}</b></div>`;
-  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=(byP[k]||0)+num(w.sqm)});
-  const mx=Math.max(1,...Object.values(byP));
-  $('#rpPeople').innerHTML=Object.entries(byP).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="pp"><span>${esc(n)}</span><i><s style="width:${Math.max(2,v/mx*100)}%"></s></i><b>${f2(v)} m²</b></div>`).join('');
-  $('#moves').innerHTML=gs.length?gs.slice(0,300).map((o,gix)=>{const s=o.items.reduce((a,w)=>a+num(w.sqm),0),b=o.items.reduce((a,w)=>a+num(w.boxes),0);
+  const SP=showPrices(),val=rows.reduce((s,w)=>s+(w.lp?w.lp.a:0),0),nop=rows.filter(w=>!w.lp).length;
+  $('#rpSum').innerHTML=`<div class="stat"><span>m² taken out</span><b>${f2(sq)}</b></div><div class="stat"><span>Cartons</span><b>${f2(bx)}</b></div><div class="stat"><span>Orders</span><b>${gs.length}</b></div>${SP?`<div class="stat val"><span>Total value</span><b>${money(val)}</b>${nop?`<small>${nop} line${nop>1?'s':''} without a price</small>`:''}</div>`:''}`;
+  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=byP[k]||{s:0,a:0};byP[k].s+=num(w.sqm);byP[k].a+=w.lp?w.lp.a:0});
+  const mx=Math.max(1,...Object.values(byP).map(v=>v.s));
+  let teamHtml='';
+  if(isAdmin&&!$('#rpt').value&&teams.length){const byT={};rows.forEach(w=>{const k=w.team?teamName(w.team)||'Team':'No team';byT[k]=byT[k]||{s:0,a:0};byT[k].s+=num(w.sqm);byT[k].a+=w.lp?w.lp.a:0});
+    teamHtml='<div class="tsum"><b>By team</b>'+Object.entries(byT).sort((a,b)=>b[1].a-a[1].a).map(([n,v])=>`<div><span>${esc(n)}</span><span>${f2(v.s)} m²</span><b>${money(v.a)}</b></div>`).join('')+'</div>'}
+  $('#rpPeople').innerHTML=teamHtml+Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<div class="pp"><span>${esc(n)}</span><i><s style="width:${Math.max(2,v.s/mx*100)}%"></s></i><b>${f2(v.s)} m²${SP?`<small class="pv">${money(v.a)}</small>`:''}</b></div>`).join('');
+  $('#moves').innerHTML=gs.length?gs.slice(0,300).map((o,gix)=>{const s=o.items.reduce((a,w)=>a+num(w.sqm),0),b=o.items.reduce((a,w)=>a+num(w.boxes),0),ov=o.items.reduce((a,w)=>a+(linePrice[w.id]?linePrice[w.id].a:0),0);
     return `<div class="ord"><div class="ordh"><div><b>${esc(o.taken_by)||'No name'}</b> → ${esc(o.customer)||'—'}${o.phone||o.address?`<br><small class="cust">${o.phone?'☎ '+esc(o.phone):''}${o.phone&&o.address?' · ':''}${esc(o.address||'')}</small>`:''}<br><small>${esc(when(o.created_at))} · order ${esc(code(o.code))}${isAdmin&&o.team_id&&teamName(o.team_id)?' · '+esc(teamName(o.team_id)):''}${o.note?' · '+esc(o.note):''}</small></div>
-      <div class="ordt"><b>${b} ctn · ${f2(s)} m²</b><button class="btn sm" data-slip="${gix}">Print</button></div></div>
-      ${o.items.map(w=>{const pc=pieces(w);return `<div class="ordi"><span>${esc(w.tile)}</span><span class="q">${f2(num(w.boxes))} ctn${pc!=null?` · ${pc} tiles`:''} · <b>${f2(num(w.sqm))} m²</b></span></div>`}).join('')}</div>`}).join(''):'<p style="color:var(--mute);padding:12px 16px">No stock taken out in this period.</p>';
+      <div class="ordt"><b>${b} ctn · ${f2(s)} m²</b>${SP?`<b class="ov">${money(ov)}</b>`:''}<button class="btn sm" data-slip="${gix}">Print</button></div></div>
+      ${o.items.map(w=>{const pc=pieces(w),lp=linePrice[w.id];return `<div class="ordi"><span>${esc(w.tile)}</span><span class="q">${f2(num(w.boxes))} ctn${pc!=null?` · ${pc} tiles`:''} · <b>${f2(num(w.sqm))} m²</b>${SP?(lp?`<br><small>${money(lp.p)}/m² = <b>${money(lp.a)}</b></small>`:'<br><small class="low">no price</small>'):''}</span></div>`}).join('')}</div>`}).join(''):'<p style="color:var(--mute);padding:12px 16px">No stock taken out in this period.</p>';
   window.__groups=gs;
   // catch-up box: orders by others since you last looked
   const seen=+(lsGet('porcelain-seen')||0),fresh=(isAdmin||isLead)?orders.filter(o=>+new Date(o.created_at)>seen&&o.user_id!==me.id):[];
@@ -355,21 +369,22 @@ $('#moves').addEventListener('click',e=>{const b=e.target.closest('[data-slip]')
 $('#alOk').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));renderReport()});
 $('#alGo').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));$('#rp').value='today';loadReport();showSec('report')});
 $('#rpCopy').addEventListener('click',async()=>{const rows=reportRows();
-  const t=[['When','Order','Sheet','Tile','m2','Cartons','Tiles','Taken by','Customer','Phone','Address','Note'],...rows.map(w=>[new Date(w.t).toLocaleString('en-GB'),code(w.ocode),w.grp,w.tile,f2(num(w.sqm)),w.boxes,pieces(w)??'',w.by,w.for,w.phone||'',w.addr||'',w.note||''])].map(r=>r.join('\t')).join('\n');
+  const SP=showPrices();const t=[['When','Order','Sheet','Tile','m2','Cartons','Tiles',...(SP?['Price per m2','Amount']:[]),'Taken by','Customer','Phone','Address','Note'],...rows.map(w=>[new Date(w.t).toLocaleString('en-GB'),code(w.ocode),w.grp,w.tile,f2(num(w.sqm)),w.boxes,pieces(w)??'',...(SP?[w.lp?w.lp.p:'',w.lp?w.lp.a:'']:[]),w.by,w.for,w.phone||'',w.addr||'',w.note||''])].map(r=>r.join('\t')).join('\n');
   const b=$('#rpCopy');try{await navigator.clipboard.writeText(t);b.textContent='Copied, paste into Excel'}catch(e){b.textContent='Copy not allowed here'}setTimeout(()=>b.textContent='Copy report',2500)});
 $('#rpPrint').hidden=false;
 $('#rpPrint').addEventListener('click',()=>{
   const rows=reportRows(),perTxt=$('#rp').selectedOptions[0].textContent,whoTxt=$('#rpp').selectedOptions[0].textContent;
   const sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0);
-  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=byP[k]||{s:0,b:0,n:new Set()};byP[k].s+=num(w.sqm);byP[k].b+=num(w.boxes);byP[k].n.add(w.order)});
+  const SP=showPrices(),val=rows.reduce((s,w)=>s+(w.lp?w.lp.a:0),0);
+  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=byP[k]||{s:0,b:0,a:0,n:new Set()};byP[k].s+=num(w.sqm);byP[k].b+=num(w.boxes);byP[k].a+=w.lp?w.lp.a:0;byP[k].n.add(w.order)});
   const ttl=isAdmin?('Stock out report'+($('#rpt').value?' — '+$('#rpt').selectedOptions[0].textContent:'')):$('#repH').textContent;
   printHtml(ttl,`<h1>${esc(ttl)}</h1><p class="sub">${esc(perTxt)} · ${esc(whoTxt)} · printed ${esc(new Date().toLocaleString('en-GB'))}</p>
-<div class="sum"><div>m² taken out<b>${f2(sq)}</b></div><div>Cartons<b>${f2(bx)}</b></div><div>Orders<b>${new Set(rows.map(r=>r.order)).size}</b></div></div>
-<h2>By person</h2><table><thead><tr><th>Taken by</th><th class="n">Orders</th><th class="n">Cartons</th><th class="n">m²</th></tr></thead><tbody>
-${Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v.n.size}</td><td class="n">${f2(v.b)}</td><td class="n">${f2(v.s)}</td></tr>`).join('')}</tbody></table>
-<h2>Every stock out</h2><table><thead><tr><th>When</th><th>Order</th><th>Tile</th><th class="n">Cartons</th><th class="n">Tiles</th><th class="n">m²</th><th>Taken by</th><th>Customer</th></tr></thead><tbody>
-${rows.map(w=>`<tr><td style="white-space:nowrap">${esc(new Date(w.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(code(w.ocode))}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pieces(w)??'—'}</td><td class="n">${f2(num(w.sqm))}</td><td>${esc(w.by)}</td><td>${esc(w.for)}${w.phone?'<br>'+esc(w.phone):''}${w.addr?'<br>'+esc(w.addr):''}</td></tr>`).join('')||'<tr><td colspan="8">No stock taken out in this period.</td></tr>'}
-</tbody></table>`)});
+<div class="sum"><div>m² taken out<b>${f2(sq)}</b></div><div>Cartons<b>${f2(bx)}</b></div><div>Orders<b>${new Set(rows.map(r=>r.order)).size}</b></div>${SP?`<div>Total value<b>${money(val)}</b></div>`:''}</div>
+<h2>By person</h2><table><thead><tr><th>Taken by</th><th class="n">Orders</th><th class="n">Cartons</th><th class="n">m²</th>${SP?'<th class="n">Value</th>':''}</tr></thead><tbody>
+${Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v.n.size}</td><td class="n">${f2(v.b)}</td><td class="n">${f2(v.s)}</td>${SP?`<td class="n">${money(v.a)}</td>`:''}</tr>`).join('')}</tbody></table>
+<h2>Every stock out</h2><table><thead><tr><th>When</th><th>Order</th><th>Tile</th><th class="n">Cartons</th><th class="n">Tiles</th><th class="n">m²</th>${SP?'<th class="n">Price/m²</th><th class="n">Amount</th>':''}<th>Taken by</th><th>Customer</th></tr></thead><tbody>
+${rows.map(w=>`<tr><td style="white-space:nowrap">${esc(new Date(w.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(code(w.ocode))}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pieces(w)??'—'}</td><td class="n">${f2(num(w.sqm))}</td>${SP?`<td class="n">${w.lp?money(w.lp.p):'—'}</td><td class="n">${w.lp?money(w.lp.a):'—'}</td>`:''}<td>${esc(w.by)}</td><td>${esc(w.for)}${w.phone?'<br>'+esc(w.phone):''}${w.addr?'<br>'+esc(w.addr):''}</td></tr>`).join('')||'<tr><td colspan="10">No stock taken out in this period.</td></tr>'}
+</tbody>${SP?`<tfoot><tr><td colspan="5">Total</td><td class="n">${f2(sq)}</td><td></td><td class="n">${money(val)}</td><td colspan="2"></td></tr></tfoot>`:''}</table>`)});
 
 // ---------- printing ----------
 const printCss=`body{font:13px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-size:22px;margin:0 0 2px}.sub{margin:0 0 14px;color:#444}h2{font-size:15px;margin:18px 0 6px}
