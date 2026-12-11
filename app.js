@@ -21,9 +21,11 @@ const stockSqm=p=>sqmBox(p)*stock(p);
 const nrm=v=>String(v??'').replace(/\s+/g,' ').trim();
 const picEnt=p=>(pics.map||{})[(nrm(p.group)+'|'+nrm(p.name)).toLowerCase()];
 const picOf=p=>{const e=picEnt(p);return e?e[0]:null};
+const ownPic=p=>p.pic&&p.pic!=='none'?p.pic:'';
+const bigSrc=p=>{if(ownPic(p))return ownPic(p);if(p.pic==='none')return'';const k=picOf(p);return k&&/^k\d+$/.test(k)?`l-${k}.jpg`:''};
 const code=o=>String(o||'').toUpperCase();
-const fromDb=r=>({id:r.id,name:r.name,group:r.grp||'',code:r.code||'',loc:r.loc||'',len:num(r.len),wid:num(r.wid),pcs:num(r.pcs),sqmBox:num(r.sqm_box),boxes:num(r.boxes),min:num(r.min_boxes),color:r.color||'#d9d4cc'});
-const toDb=p=>({id:p.id,name:p.name,grp:p.group||'',code:p.code||'',loc:p.loc||'',len:num(p.len),wid:num(p.wid),pcs:num(p.pcs),sqm_box:num(p.sqmBox),boxes:Math.max(0,Math.round(num(p.boxes))),min_boxes:Math.round(num(p.min)),color:p.color||'#d9d4cc'});
+const fromDb=r=>({id:r.id,name:r.name,group:r.grp||'',code:r.code||'',loc:r.loc||'',len:num(r.len),wid:num(r.wid),pcs:num(r.pcs),sqmBox:num(r.sqm_box),boxes:num(r.boxes),min:num(r.min_boxes),color:r.color||'#d9d4cc',pic:r.pic||''});
+const toDb=p=>({id:p.id,name:p.name,grp:p.group||'',code:p.code||'',loc:p.loc||'',len:num(p.len),wid:num(p.wid),pcs:num(p.pcs),sqm_box:num(p.sqmBox),boxes:Math.max(0,Math.round(num(p.boxes))),min_boxes:Math.round(num(p.min)),color:p.color||'#d9d4cc',pic:p.pic||null});
 const pieces=it=>{const p=num(it.pcs);if(p>0)return Math.round(num(it.boxes)*p);const a=num(it.len)*num(it.wid)/1e4;return a>0?Math.round(num(it.sqm)/a):null};
 const itemCalc=(it,p)=>{const per=sqmBox(p),v=num(it.q);const boxes=v>0?(it.unit==='boxes'?Math.ceil(v-1e-9):(per>0?Math.ceil(v/per-1e-9):0)):0;return{boxes,sqm:Math.round(boxes*per*1000)/1000,per}};
 function note(t){const n=$('#note');n.textContent=t;n.style.display=t?'block':'none'}
@@ -79,7 +81,8 @@ async function loadProducts(){
 
 // ---------- tile list ----------
 function swatch(p){const k=picOf(p),e=picEnt(p);
-  if(k&&/^k\d+$/.test(k)&&e){const i=+e[1]||0,c=pics.cols||20,r=pics.rows||16;
+  if(ownPic(p))return `<button class="ph" data-pic="${esc(p.id)}" aria-label="Show picture of ${esc(p.name)}" style="background-image:url('${esc(ownPic(p))}');background-size:cover;background-position:center"></button>`;
+  if(!p.pic&&k&&/^k\d+$/.test(k)&&e){const i=+e[1]||0,c=pics.cols||20,r=pics.rows||16;
     return `<button class="ph" data-pic="${esc(p.id)}" aria-label="Show picture of ${esc(p.name)}" style="background-size:${c*56}px ${r*56}px;background-position:-${(i%c)*56}px -${Math.floor(i/c)*56}px"></button>`}
   const L=num(p.len)||60,W=num(p.wid)||60,m=Math.max(L,W),w=Math.round(40*W/m),h=Math.round(40*L/m);
   return `<span class="sw"><i style="width:${w}px;height:${h}px;background:${esc(p.color||'#d9d4cc')}"></i></span>`}
@@ -119,13 +122,20 @@ ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.close!==undef
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 
 $('#rows').addEventListener('click',e=>{const ph=e.target.closest('[data-pic]');
-  if(ph){const p=products.find(x=>x.id===ph.dataset.pic),k=p&&picOf(p);if(!k)return;
-    open(`<h2>${esc(p.name)}</h2><img class="big-pic" src="l-${k}.jpg" alt="${esc(p.name)}"><p style="color:var(--mute);margin:10px 0 0">${esc(p.group||'')} · ${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid)+' cm · ':''}${f2(stock(p))} cartons · ${f2(stockSqm(p))} m²</p><div class="row"><button class="btn" data-close>Close</button></div>`);return}
+  if(ph){const p=products.find(x=>x.id===ph.dataset.pic),src=p&&bigSrc(p);if(!src)return;
+    open(`<h2>${esc(p.name)}</h2><img class="big-pic" src="${esc(src)}" alt="${esc(p.name)}"><p style="color:var(--mute);margin:10px 0 0">${esc(p.group||'')} · ${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid)+' cm · ':''}${f2(stock(p))} cartons · ${f2(stockSqm(p))} m²</p><div class="row"><button class="btn" data-close>Close</button></div>`);return}
   const b=e.target.closest('button[data-a]');if(!b)return;const p=products.find(x=>x.id===b.dataset.id);if(!p)return;
   if(b.dataset.a==='cart'){addToCart(p);render();return}
   if(b.dataset.a==='edit')editDialog(p);else if(b.dataset.a==='in')inDialog(p)});
 $('#addBtn').addEventListener('click',()=>editDialog());
 
+// shrink a photo to max 1000px JPEG so it loads fast on phones
+async function shrinkPic(file){
+  const img=await createImageBitmap(file);const k=Math.min(1,1000/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return await new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error('no picture')),'image/jpeg',0.82));
+}
 // admin: undo log for tile changes
 async function addLog(kind,label,before,created){
   await sb.from('log').insert({by_name:myName,kind,label,before:before.map(toDb),created});
@@ -139,14 +149,31 @@ function editDialog(p){
    <div class="two"><label>Code<input name="code" value="${esc(p.code)}"></label><label>Location<input name="loc" value="${esc(p.loc)}" placeholder="Shelf A3"></label></div>
    <div class="two"><label>Length (cm)<input name="len" inputmode="decimal" value="${esc(p.len||'')}"></label><label>Width (cm)<input name="wid" inputmode="decimal" value="${esc(p.wid||'')}"></label><label>Pieces / carton<input name="pcs" inputmode="decimal" value="${esc(p.pcs||'')}"></label></div>
    <div class="two"><label>m² per carton<input name="sqmBox" inputmode="decimal" value="${p.sqmBox>0?esc(p.sqmBox):''}" placeholder="auto"></label><label>Cartons in stock now<input name="boxes" inputmode="numeric" value="${n?0:esc(stock(p))}"></label><label>Warn below (cartons)<input name="min" inputmode="numeric" value="${esc(p.min||'')}"></label></div>
+   <div class="picbox"><span>Picture</span><div class="picrow"><div class="picprev" id="pp"></div><div class="picbtns"><label class="btn">Take or choose photo<input type="file" id="pf" accept="image/*" hidden></label><button type="button" class="btn" id="prm">Remove picture</button></div></div><small id="pmsg"></small></div>
    <label>Swatch colour (when there is no picture)<input name="color" type="color" value="${esc(p.color||'#d9d4cc')}"></label>
    <div class="calc" id="ec"></div><div class="err" id="ee"></div>
    <div class="row">${n?'':'<button type="button" class="btn bout" id="delB" style="margin-inline-end:auto">Delete</button>'}<button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
   const fm=$('#ef'),read=()=>{const o={...p};for(const k of['name','group','code','loc','color'])o[k]=clean(fm[k].value);for(const k of['len','wid','pcs','sqmBox','min'])o[k]=num(fm[k].value);o.boxes=Math.max(0,Math.round(num(fm.boxes.value)));return o};
   const upd=()=>{const o=read();$('#ec').innerHTML=`<span class="big">${f2(sqmBox(o))} m² per carton</span>${f2(sqmBox(o)*o.boxes)} m² in stock`};
   fm.addEventListener('input',upd);upd();
+  let newBlob=null,newUrl='',picVal=p.pic||'';
+  const showPic=()=>{const src=newUrl||bigSrc({...p,pic:picVal});
+    $('#pp').innerHTML=src?`<img src="${esc(src)}" alt="">`:'<span>No picture</span>';$('#prm').hidden=!src};
+  showPic();
+  $('#pf').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+    $('#pmsg').textContent='Preparing picture…';
+    try{newBlob=await shrinkPic(f);if(newUrl)URL.revokeObjectURL(newUrl);newUrl=URL.createObjectURL(newBlob);$('#pmsg').textContent='New picture, saved when you tap Save.'}
+    catch(err){$('#pmsg').textContent='Could not read that picture. Try a JPG or PNG.'}showPic()});
+  $('#prm').addEventListener('click',()=>{newBlob=null;if(newUrl)URL.revokeObjectURL(newUrl);newUrl='';picVal='none';$('#pmsg').textContent='Picture will be removed when you tap Save.';showPic()});
   fm.addEventListener('submit',async e=>{e.preventDefault();const o=read();if(!o.name){$('#ee').textContent='Give the tile a name.';return}
-    const was=products.find(x=>x.id===p.id);
+    const was=products.find(x=>x.id===p.id),sv=fm.querySelector('.pri');
+    if(newBlob){sv.disabled=true;sv.textContent='Uploading picture…';
+      const path=`${o.id}/${Date.now()}.jpg`;
+      const {error:ue}=await sb.storage.from('tile-pics').upload(path,newBlob,{contentType:'image/jpeg',cacheControl:'31536000'});
+      sv.disabled=false;sv.textContent='Save';
+      if(ue){$('#ee').textContent='Could not upload the picture: '+ue.message;return}
+      o.pic=sb.storage.from('tile-pics').getPublicUrl(path).data.publicUrl}
+    else o.pic=picVal||'';
     const {error}=await sb.from('products').upsert(toDb(o));if(error){$('#ee').textContent='Could not save: '+error.message;return}
     await addLog(n?'add':'edit',(n?'Added ':'Edited ')+o.name,was?[was]:[],n?[o.id]:[]);
     const i=products.findIndex(x=>x.id===o.id);i<0?products.push(o):products[i]=o;render();loadHistory();close()});
@@ -409,6 +436,81 @@ $('#copyBtn').addEventListener('click',async()=>{
   const lines=[head,...products.filter(p=>stock(p)>0).map(p=>[p.group||'',p.name,p.code,p.len,p.wid,f2(sqmBox(p)),stock(p),f2(stockSqm(p)),p.loc])].map(r=>r.join('\t')).join('\n');
   const b=$('#copyBtn');try{await navigator.clipboard.writeText(lines);b.textContent='Copied, paste into Excel'}catch(e){b.textContent='Copy not allowed here'}setTimeout(()=>b.textContent='Copy as table',2500)});
 
+// ---------- Excel sheet viewer (admins) ----------
+let xvMode='file',xvFile=null,xvName='',xvWhen='',xvLive=null,xvSheet=0,xvLoaded=false;
+async function saveXlFile(file){
+  const safe=String(file.name||'stock.xlsx').replace(/[^\w.\- ]+/g,'_').slice(-120)||'stock.xlsx';
+  const {error}=await sb.storage.from('excel').upload('latest/'+safe,file,{upsert:true,contentType:file.type||'application/octet-stream'});
+  if(error)throw error;
+  const {data}=await sb.storage.from('excel').list('latest');
+  const old=(data||[]).filter(f=>f.name!==safe).map(f=>'latest/'+f.name);if(old.length)await sb.storage.from('excel').remove(old);
+  xvLoaded=false;
+}
+async function loadXlFile(){
+  xvFile=null;xvName='';xvWhen='';
+  const {data,error}=await sb.storage.from('excel').list('latest',{sortBy:{column:'updated_at',order:'desc'}});
+  if(error)throw error;
+  const f=(data||[]).find(x=>x.name&&x.id);if(!f){xvLoaded=true;return}
+  const {data:blob,error:e2}=await sb.storage.from('excel').download('latest/'+f.name);if(e2)throw e2;
+  xvFile=XLSX.read(await blob.arrayBuffer());xvFile.__blob=blob;xvName=f.name;xvWhen=f.updated_at||f.created_at||'';xvLoaded=true;
+}
+function liveBook(){
+  const wb=XLSX.utils.book_new(),used=new Set();
+  const groups=[...new Set(products.map(p=>p.group||'Tiles'))].sort((a,b)=>a.localeCompare(b));
+  for(const g of groups){
+    const list=products.filter(p=>(p.group||'Tiles')===g).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+    const rows=[['Name','Code','Length cm','Width cm','Pieces / carton','m² / carton','Cartons','m² in stock','Location']];
+    list.forEach(p=>rows.push([p.name,p.code||'',p.len||'',p.wid||'',p.pcs||'',Math.round(sqmBox(p)*1000)/1000,stock(p),Math.round(stockSqm(p)*100)/100,p.loc||'']));
+    rows.push(['Total','','','','','',list.reduce((s,p)=>s+stock(p),0),Math.round(list.reduce((s,p)=>s+stockSqm(p),0)*100)/100,'']);
+    let n=String(g).replace(/[\[\]:*?\/\\]/g,' ').slice(0,31).trim()||'Sheet',b=n,i=2;while(used.has(n.toLowerCase()))n=b.slice(0,28)+' '+(i++);used.add(n.toLowerCase());
+    const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:34},{wch:10},{wch:9},{wch:9},{wch:12},{wch:11},{wch:9},{wch:12},{wch:12}];
+    XLSX.utils.book_append_sheet(wb,ws,n)}
+  return wb;
+}
+function sheetHtml(ws){
+  const g=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false,blankrows:true});
+  let w=0;g.forEach(r=>{for(let c=r.length-1;c>=0;c--)if(String(r[c]).trim()!==''){w=Math.max(w,c+1);break}});
+  let h=g.length;while(h>0&&!(g[h-1]||[]).some(v=>String(v).trim()!==''))h--;
+  if(!h||!w)return'<p class="empty">This sheet is empty.</p>';
+  const L=c=>{let s='';c++;while(c){const m=(c-1)%26;s=String.fromCharCode(65+m)+s;c=Math.floor((c-1)/26)}return s};
+  let out='<table><tr><td class="xvn"></td>'+Array.from({length:w},(_,c)=>`<td>${L(c)}</td>`).join('')+'</tr>';
+  for(let r=0;r<h;r++){const row=g[r]||[];out+=`<tr><td class="xvn">${r+1}</td>`+Array.from({length:w},(_,c)=>`<td>${esc(row[c]??'')}</td>`).join('')+'</tr>'}
+  return out+'</table>';
+}
+function renderXv(){
+  $('#xvF').classList.toggle('on',xvMode==='file');$('#xvL').classList.toggle('on',xvMode==='live');
+  const wb=xvMode==='file'?xvFile:(xvLive=xvLive||liveBook());
+  if(!wb){$('#xvT').innerHTML='';$('#xvI').textContent='';
+    $('#xvB').innerHTML='<div class="empty">No Excel file saved yet.<br>Tap <b>Upload new file</b> to keep your stock sheet here. Every file you import is also saved here.<br><br><button class="btn" id="xvGoLive">See the live stock instead</button></div>';
+    $('#xvGoLive')?.addEventListener('click',()=>{xvMode='live';xvSheet=0;renderXv()});$('#xvDl').disabled=true;return}
+  $('#xvDl').disabled=false;
+  if(xvSheet>=wb.SheetNames.length)xvSheet=0;
+  $('#xvT').innerHTML=wb.SheetNames.map((n,i)=>`<button class="chip${i===xvSheet?' on':''}" data-s="${i}">${esc(n)}</button>`).join('');
+  $('#xvI').textContent=xvMode==='file'?`${xvName}${xvWhen?' · saved '+new Date(xvWhen).toLocaleString():''} · ${wb.SheetNames.length} sheets`:`Every tile in the app right now, including tiles with 0 cartons · ${products.length} tiles`;
+  $('#xvB').innerHTML=sheetHtml(wb.Sheets[wb.SheetNames[xvSheet]]);$('#xvB').scrollTo(0,0);
+}
+async function openXv(){
+  if(!isAdmin)return;
+  if(!window.XLSX){note('The Excel reader did not load. Check your connection and try again.');return}
+  $('#xv').hidden=false;document.body.style.overflow='hidden';xvLive=null;
+  if(!xvLoaded){$('#xvT').innerHTML='';$('#xvI').textContent='';$('#xvB').innerHTML='<p class="empty">Loading the Excel file…</p>';
+    try{await loadXlFile()}catch(e){$('#xvB').innerHTML=`<p class="empty">Could not load the Excel file: ${esc(errMsg(e))}</p>`;return}
+    if(!xvFile&&xvMode==='file')xvMode='file'}
+  renderXv();
+}
+$('#xvBtn').addEventListener('click',openXv);
+$('#xvX').addEventListener('click',()=>{$('#xv').hidden=true;document.body.style.overflow=''});
+$('#xvF').addEventListener('click',()=>{xvMode='file';xvSheet=0;renderXv()});
+$('#xvL').addEventListener('click',()=>{xvMode='live';xvSheet=0;xvLive=null;renderXv()});
+$('#xvT').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;xvSheet=+b.dataset.s;renderXv()});
+$('#xvDl').addEventListener('click',()=>{
+  if(xvMode==='live'){XLSX.writeFile(xvLive||liveBook(),`Porcelain stock ${new Date().toISOString().slice(0,10)}.xlsx`);return}
+  if(!xvFile)return;const a=document.createElement('a');a.href=URL.createObjectURL(xvFile.__blob);a.download=xvName||'stock.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
+$('#xvUp').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  $('#xvI').textContent='Uploading '+f.name+'…';
+  try{XLSX.read(await f.arrayBuffer());await saveXlFile(f);await loadXlFile();xvMode='file';xvSheet=0;renderXv()}
+  catch(err){$('#xvI').textContent='Could not save that file: '+errMsg(err)}});
+
 // ---------- Excel import (admins) ----------
 const SZ=/^\s*size\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i,NSZ=/(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i,dec=v=>num(String(v).replace(',','.'));
 // Stock-count layout: blocks headed "SIZE 60X120 | C. capacity | cartons | SQM", on any sheet, in any column
@@ -475,6 +577,7 @@ $('#xl').addEventListener('change',async e=>{
       for(let i=0;i<list.length;i+=200){b.textContent=`Importing ${Math.min(i+200,list.length)}/${list.length}`;
         const {error}=await sb.from('products').upsert(list.slice(i,i+200).map(toDb));if(error){$('#ie').textContent='Stopped: '+error.message;b.disabled=false;b.textContent='Import';return}}
       await addLog('import',`Imported ${list.length} tiles from Excel`,before,list.filter(x=>!ids.has(x.id)).map(x=>x.id));
+      saveXlFile(file).catch(()=>{});
       grp='';await loadProducts();loadHistory();close()});
   }catch(err){open(`<h2>Import</h2><p class="err">${esc(err.message)}</p><div class="row"><button class="btn" data-close>Close</button></div>`)}
 });
