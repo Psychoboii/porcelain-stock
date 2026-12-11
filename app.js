@@ -435,7 +435,16 @@ async function setupPush(){
 async function saveSub(sub){const j=sub.toJSON();const {error}=await sb.from('push_subs').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth});if(error)throw error}
 
 // in-app pop-up when the app is open
-function toastOrder(o){
+// sound + vibration when the app is open
+function alertBuzz(){
+  try{navigator.vibrate&&navigator.vibrate([400,150,400,150,400])}catch(e){}
+  try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ac=window.__ac=window.__ac||new C();if(ac.state==='suspended')ac.resume();
+    [0,0.22,0.44].forEach((t,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.value=i===2?1175:880;
+      g.gain.setValueAtTime(0.0001,ac.currentTime+t);g.gain.exponentialRampToValueAtTime(0.35,ac.currentTime+t+0.02);g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+t+0.18);
+      o.connect(g).connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+0.2)})}catch(e){}
+}
+document.addEventListener('pointerdown',()=>{try{const C=window.AudioContext||window.webkitAudioContext;if(C&&!window.__ac)window.__ac=new C()}catch(e){}},{once:true});
+function toastOrder(o){alertBuzz();
   const its=o.order_items||[],bx=its.reduce((s,w)=>s+num(w.boxes),0),sq=its.reduce((s,w)=>s+num(w.sqm),0);
   const msg=`${o.taken_by} took out ${bx} carton${bx===1?'':'s'} (${f2(sq)} m²) of ${its.length===1?its[0].tile:its.length+' tiles'} for ${o.customer}`;
   const el=document.createElement('div');el.className='toast';el.setAttribute('role','alert');
