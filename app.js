@@ -25,20 +25,32 @@ function kindBadge(o){
   if(o.state==='done'){const w={reserved:'Collected',pickup:'Collected',delivery:'Delivered'}[o.kind]||'Done';
     return `<span class="kb kd">✓ ${w}${o.done_at&&o.done_by?' · '+esc(dLoc(o.done_at))+' · by '+esc(o.done_by):''}</span>`}
   if(o.kind==='reserved')return `<span class="kb kr">🔒 Reserved until ${esc(dLoc(o.reserved_until))} · ${daysLeft(o.reserved_until)} day${daysLeft(o.reserved_until)===1?'':'s'} left</span>`;
-  if(o.kind==='delivery')return `<span class="kb kv">🚚 Delivery ${o.deliver_at?esc(dUTC(o.deliver_at)):''}${o.deliver_to?' · to '+esc(o.deliver_to):''}</span>`;
+  if(o.kind==='delivery')return `<span class="kb kv">🚚 Delivery ${o.deliver_at?esc(dUTC(o.deliver_at)):''}${o.deliver_to?' · to '+esc(o.deliver_to):''}${mapA(o)}</span>`;
   return `<span class="kb kp">🏬 Collect from storage house${o.deliver_at?' · '+esc(dUTC(o.deliver_at)):''}</span>`;
 }
+function mapLink(v){v=clean(v);if(!v)return '';const c=v.match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);if(c)return `https://www.google.com/maps?q=${c[1]},${c[2]}`;
+  const u=v.match(/https?:\/\/\S+/);if(!u)return null;try{const x=new URL(u[0]);return /^(www\.)?(google\.[a-z.]+|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl)$/i.test(x.hostname)?x.href:null}catch(e){return null}}
+const mapA=o=>o.location?` · <a class="maplink" href="${esc(o.location)}" target="_blank" rel="noopener">📍 Open map</a>`:'';
 function kindFields(cur){cur=cur||{};const k=cur.kind||'reserved',dt=cur.deliver_at?String(cur.deliver_at).slice(0,10):'';
   return `<fieldset class="okind"><legend>Order type</legend>
     <label class="ko"><input type="radio" name="kind" value="reserved"${k==='reserved'?' checked':''}><span><b>🔒 Reserved</b><small>Held for 2 weeks, then put back in stock automatically</small></span></label>
     <label class="ko"><input type="radio" name="kind" value="pickup"${k==='pickup'?' checked':''}><span><b>🏬 Collect from storage house</b><small>Customer picks it up</small></span></label>
     <label class="ko"><input type="radio" name="kind" value="delivery"${k==='delivery'?' checked':''}><span><b>🚚 Delivery</b><small>We deliver it: where and which day</small></span></label>
     <div class="kx2" data-for="pickup"><label>Pickup day (optional)<input type="date" name="pday" min="${today()}" value="${k==='pickup'?esc(dt):''}"></label></div>
-    <div class="kx2" data-for="delivery"><label>Delivery address<input name="dto" placeholder="Street, area, city" value="${esc(cur.deliver_to||cur.address||'')}"></label><label>Delivery day<input type="date" name="dday" min="${today()}" value="${k==='delivery'?esc(dt):''}"></label></div>
+    <div class="kx2" data-for="delivery"><label>Delivery address<input name="dto" placeholder="Street, area, city" value="${esc(cur.deliver_to||cur.address||'')}"></label><label>Delivery day<input type="date" name="dday" min="${today()}" value="${k==='delivery'?esc(dt):''}"></label>
+      <label>Location on Google Maps (optional)<input name="dloc" inputmode="url" autocomplete="off" placeholder="Paste a Google Maps link" value="${esc(cur.location||'')}"></label>
+      <div class="locrow"><button type="button" class="btn sm" data-gps>📍 Use my current location</button><small>In Google Maps: tap the place → Share → Copy link, then paste it here.</small></div><small class="err" data-gpse></small></div>
   </fieldset>`}
-function wireKind(fm){const upd=()=>{const k=(fm.querySelector('[name=kind]:checked')||{}).value;fm.querySelectorAll('.kx2').forEach(d=>d.hidden=d.dataset.for!==k)};fm.addEventListener('change',e=>{if(e.target.name==='kind')upd()});upd()}
+function wireKind(fm){
+  fm.querySelector('[data-gps]').addEventListener('click',e=>{const b=e.currentTarget,er=fm.querySelector('[data-gpse]');er.textContent='';
+    if(!navigator.geolocation){er.textContent='This phone cannot share its location here.';return}
+    b.disabled=true;b.textContent='Finding location…';
+    navigator.geolocation.getCurrentPosition(p=>{fm.dloc.value=`https://www.google.com/maps?q=${p.coords.latitude.toFixed(6)},${p.coords.longitude.toFixed(6)}`;b.disabled=false;b.textContent='📍 Location added'},
+      err=>{b.disabled=false;b.textContent='📍 Use my current location';er.textContent=err.code===1?'Location permission was refused. Allow it in the browser settings, or paste a link instead.':'Could not get the location. Try again or paste a link.'},{enableHighAccuracy:true,timeout:15000})});
+  const upd=()=>{const k=(fm.querySelector('[name=kind]:checked')||{}).value;fm.querySelectorAll('.kx2').forEach(d=>d.hidden=d.dataset.for!==k)};fm.addEventListener('change',e=>{if(e.target.name==='kind')upd()});upd()}
 function readKind(fm){const k=(fm.querySelector('[name=kind]:checked')||{}).value||'reserved';
-  if(k==='delivery'){const to=clean(fm.dto.value),d=fm.dday.value;if(!to||!d)return {err:'For a delivery, fill in the delivery address and the day.'};return {kind:k,at:d,to}}
+  if(k==='delivery'){const to=clean(fm.dto.value),d=fm.dday.value;if(!to||!d)return {err:'For a delivery, fill in the delivery address and the day.'};
+    const loc=mapLink(fm.dloc.value);if(loc===null)return {err:'The location must be a Google Maps link or coordinates like 30.0444, 31.2357.'};return {kind:k,at:d,to,loc}}
   if(k==='pickup')return {kind:k,at:fm.pday.value||null,to:''};
   return {kind:'reserved',at:null,to:''}}
 const showPrices=()=>isAdmin||isLead;
@@ -305,13 +317,11 @@ function orderDialog(){
     <p style="margin:0;font-size:14px;color:var(--mute)">Only whole cartons. m² is rounded up to full cartons. To add more tiles, close this and tap Take out on another tile.</p>
     <label>Your name<input name="by" required autocomplete="name" value="${esc(savedName)}"></label>
     <div class="two"><label>Customer name<input name="for" required autocomplete="off"></label><label>Customer phone<input name="ph" type="tel" inputmode="tel" required autocomplete="off" placeholder="01x xxxx xxxx"></label></div>
-    <label>Customer address<input name="addr" required autocomplete="off" placeholder="Street, area, city"></label>
     ${kindFields()}
     <label>Note (optional)<input name="note" placeholder="Invoice number, car, driver…"></label>
     <div class="calc" id="oTot"></div><div class="err" id="oe"></div>
     <div class="row"><button type="button" class="btn" data-close>Add more tiles</button><button class="btn pri">Take all out</button></div></form>`);
   const fm=$('#of');wireKind(fm);
-  fm.addr.addEventListener('input',()=>{if(!fm.dto.dataset.touched)fm.dto.value=fm.addr.value});fm.dto.addEventListener('input',()=>fm.dto.dataset.touched=1);
   const tot=()=>{let bx=0,sq=0;cart.forEach((c,i)=>{const p=products.find(x=>x.id===c.pid);if(!p)return;const r=itemCalc(c,p);bx+=r.boxes;sq+=r.sqm;
       const el=$('#oc'+i);if(el)el.innerHTML=(r.boxes?`${r.boxes} ctn = ${f2(r.sqm)} m²`:`1 ctn = ${f2(r.per)} m²`)+(r.boxes>stock(p)?' <b class="low">too many</b>':'')});
     $('#oTot').innerHTML=`<span class="big">${bx} cartons = ${f2(sq)} m²</span>${cart.length} tile${cart.length>1?'s':''} in this order`;saveCart()};
@@ -320,8 +330,8 @@ function orderDialog(){
   fm.addEventListener('click',e=>{const rm=e.target.closest('[data-rm]');if(!rm)return;cart.splice(+rm.dataset.rm,1);saveCart();render();if(!cart.length){close();return}$('#oItems').innerHTML=rowsHtml();tot()});
   tot();
   fm.addEventListener('submit',async e=>{e.preventDefault();
-    const by=clean(fm.by.value),fr=clean(fm.for.value),nt=clean(fm.note.value),ph=clean(fm.ph.value),ad=clean(fm.addr.value);
-    if(!by||!fr||!ph||!ad){$('#oe').textContent='Fill in your name, the customer name, phone and address.';return}
+    const by=clean(fm.by.value),fr=clean(fm.for.value),nt=clean(fm.note.value),ph=clean(fm.ph.value);
+    if(!by||!fr||!ph){$('#oe').textContent='Fill in your name, the customer name and phone.';return}
     if(ph.replace(/\D/g,'').length<7){$('#oe').textContent='Check the phone number.';return}
     const kd=readKind(fm);if(kd.err){$('#oe').textContent=kd.err;return}
     const items=[],need={};
@@ -332,10 +342,10 @@ function orderDialog(){
       items.push({pid:p.id,boxes:r.boxes})}
     if(!items.length)return;
     const btn=fm.querySelector('.pri');btn.disabled=true;btn.textContent='Saving…';
-    const {data,error}=await sb.rpc('take_out',{p_taken_by:by,p_customer:fr,p_phone:ph,p_address:ad,p_note:nt,p_items:items});
+    const {data,error}=await sb.rpc('take_out',{p_taken_by:by,p_customer:fr,p_phone:ph,p_address:kd.kind==='delivery'?kd.to:'',p_note:nt,p_items:items});
     if(error){btn.disabled=false;btn.textContent='Take all out';$('#oe').textContent=errMsg(error);loadProducts();return}
     lsSet('porcelain-name',by);cart=[];saveCart();
-    const {error:ke}=await sb.rpc('set_order',{p_order:data.id,p_kind:kd.kind,p_at:kd.at,p_to:kd.to});
+    const {error:ke}=await sb.rpc('set_order',{p_order:data.id,p_kind:kd.kind,p_at:kd.at,p_to:kd.to,p_loc:kd.loc||''});
     sb.functions.invoke('notify',{body:{order_id:data.id}}).catch(()=>{});
     await loadProducts();
     const {data:o}=await sb.from('orders').select('*,order_items(*)').eq('id',data.id).single();
@@ -404,7 +414,7 @@ $('#moves').addEventListener('click',async e=>{
     open(`<h2>Order ${esc(code(o.code))}</h2><p style="margin:0 0 8px">${esc(o.customer)} · taken by ${esc(o.taken_by)}</p><form class="f" id="kf">${kindFields(o)}<div class="err" id="ke"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
     const f=$('#kf');wireKind(f);
     f.addEventListener('submit',async ev=>{ev.preventDefault();const kd=readKind(f);if(kd.err){$('#ke').textContent=kd.err;return}
-      const {error}=await sb.rpc('set_order',{p_order:o.id,p_kind:kd.kind,p_at:kd.at,p_to:kd.to});if(error){$('#ke').textContent=errMsg(error);return}close();loadReport()});return}
+      const {error}=await sb.rpc('set_order',{p_order:o.id,p_kind:kd.kind,p_at:kd.at,p_to:kd.to,p_loc:kd.loc||''});if(error){$('#ke').textContent=errMsg(error);return}close();loadReport()});return}
   if(kdn){const o=(window.__groups||[])[+kdn.dataset.kdone];if(!o)return;
     if(!kdn.dataset.sure){kdn.dataset.sure=1;kdn.dataset.t=kdn.textContent;kdn.textContent='Tap again to confirm';setTimeout(()=>{if(kdn.isConnected){delete kdn.dataset.sure;kdn.textContent=kdn.dataset.t}},4000);return}
     kdn.disabled=true;const {error}=await sb.rpc('finish_order',{p_order:o.id});if(error){kdn.disabled=false;kdn.textContent=errMsg(error);return}loadReport();return}
@@ -447,7 +457,7 @@ function printHtml(title,body){
 function printSlip(o){
   const ws=o.order_items||[],bx=ws.reduce((s,w)=>s+num(w.boxes),0),sq=ws.reduce((s,w)=>s+num(w.sqm),0),pc=ws.map(pieces),pcT=pc.every(x=>x!=null)?pc.reduce((a,b)=>a+b,0):null;
   printHtml('Stock out slip '+code(o.code),`<h1>Stock out slip</h1><div class="sub">Order ${esc(code(o.code))}</div>
-  <div class="meta"><b>Date</b><span>${esc(new Date(o.created_at).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</span><b>Taken by</b><span>${esc(o.taken_by)}</span><b>Customer</b><span>${esc(o.customer)}</span>${o.phone?`<b>Phone</b><span>${esc(o.phone)}</span>`:''}${o.address?`<b>Address</b><span>${esc(o.address)}</span>`:''}${o.note?`<b>Note</b><span>${esc(o.note)}</span>`:''}<b>Order type</b><span>${o.kind==='reserved'?'Reserved until '+esc(dLoc(o.reserved_until)):o.kind==='delivery'?'Delivery '+esc(dUTC(o.deliver_at))+(o.deliver_to?' to '+esc(o.deliver_to):''):'Collect from storage house'+(o.deliver_at?' · '+esc(dUTC(o.deliver_at)):'')}${o.state==='done'?' (done)':o.state==='expired'?' (expired, back in stock)':''}</span></div>
+  <div class="meta"><b>Date</b><span>${esc(new Date(o.created_at).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</span><b>Taken by</b><span>${esc(o.taken_by)}</span><b>Customer</b><span>${esc(o.customer)}</span>${o.phone?`<b>Phone</b><span>${esc(o.phone)}</span>`:''}${o.address?`<b>Address</b><span>${esc(o.address)}</span>`:''}${o.note?`<b>Note</b><span>${esc(o.note)}</span>`:''}<b>Order type</b><span>${o.kind==='reserved'?'Reserved until '+esc(dLoc(o.reserved_until)):o.kind==='delivery'?'Delivery '+esc(dUTC(o.deliver_at))+(o.deliver_to?' to '+esc(o.deliver_to):'')+(o.location?'<br>Map: '+esc(o.location):''):'Collect from storage house'+(o.deliver_at?' · '+esc(dUTC(o.deliver_at)):'')}${o.state==='done'?' (done)':o.state==='expired'?' (expired, back in stock)':''}</span></div>
   <table><thead><tr><th>#</th><th>Tile</th><th>Size (cm)</th><th class="n">Cartons</th><th class="n">Tiles (pieces)</th><th class="n">m²</th></tr></thead><tbody>
   ${ws.map((w,i)=>`<tr><td>${i+1}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td>${num(w.len)&&num(w.wid)?esc(num(w.len))+' × '+esc(num(w.wid)):''}</td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pc[i]==null?'—':pc[i]}</td><td class="n">${f2(num(w.sqm))}</td></tr>`).join('')}
   </tbody><tfoot><tr><td colspan="3">Total</td><td class="n">${f2(bx)}</td><td class="n">${pcT==null?'—':pcT}</td><td class="n">${f2(sq)}</td></tr></tfoot></table>
