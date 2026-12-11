@@ -26,8 +26,12 @@ const picOf=p=>{const e=picEnt(p);return e?e[0]:null};
 const ownPic=p=>p.pic&&p.pic!=='none'?p.pic:'';
 const bigSrc=p=>{if(ownPic(p))return ownPic(p);if(p.pic==='none')return'';const k=picOf(p);return k&&/^k\d+$/.test(k)?`l-${k}.jpg`:''};
 const code=o=>String(o||'').toUpperCase();
-const fromDb=r=>({id:r.id,name:r.name,group:r.grp||'',code:r.code||'',loc:r.loc||'',len:num(r.len),wid:num(r.wid),pcs:num(r.pcs),sqmBox:num(r.sqm_box),boxes:num(r.boxes),min:num(r.min_boxes),color:r.color||'#d9d4cc',pic:r.pic||''});
-const toDb=p=>({id:p.id,name:p.name,grp:p.group||'',code:p.code||'',loc:p.loc||'',len:num(p.len),wid:num(p.wid),pcs:num(p.pcs),sqm_box:num(p.sqmBox),boxes:Math.max(0,Math.round(num(p.boxes))),min_boxes:Math.round(num(p.min)),color:p.color||'#d9d4cc',pic:p.pic||null});
+const SPEC=[['body','Body'],['family','Type'],['finish','Finish'],['use','Use'],['rectified','Rectified'],['thickness','Thickness (mm)'],['appearance','Look'],['absorption','Water absorption group'],['slip','Slip resistance'],['boxKg','Carton weight (kg)'],['palletBoxes','Cartons per pallet'],['ean','Barcode (EAN)'],['url','Maker page']];
+const BODIES=['Colour body','Standard body','White body','Red body','Full body'];
+const sp=p=>p.specs||{};
+const specLine=p=>{const x=sp(p);return [x.body,x.finish,x.rectified==='Yes'?'Rectified':'',x.thickness?x.thickness+' mm':''].filter(Boolean).join(' · ')};
+const fromDb=r=>({id:r.id,name:r.name,group:r.grp||'',code:r.code||'',loc:r.loc||'',len:num(r.len),wid:num(r.wid),pcs:num(r.pcs),sqmBox:num(r.sqm_box),boxes:num(r.boxes),min:num(r.min_boxes),color:r.color||'#d9d4cc',pic:r.pic||'',specs:r.specs&&typeof r.specs==='object'?r.specs:{}});
+const toDb=p=>({id:p.id,name:p.name,grp:p.group||'',code:p.code||'',loc:p.loc||'',len:num(p.len),wid:num(p.wid),pcs:num(p.pcs),sqm_box:num(p.sqmBox),boxes:Math.max(0,Math.round(num(p.boxes))),min_boxes:Math.round(num(p.min)),color:p.color||'#d9d4cc',pic:p.pic||null,specs:p.specs&&Object.keys(p.specs).length?p.specs:null});
 const pieces=it=>{const p=num(it.pcs);if(p>0)return Math.round(num(it.boxes)*p);const a=num(it.len)*num(it.wid)/1e4;return a>0?Math.round(num(it.sqm)/a):null};
 const itemCalc=(it,p)=>{const per=sqmBox(p),v=num(it.q);const boxes=v>0?(it.unit==='boxes'?Math.ceil(v-1e-9):(per>0?Math.ceil(v/per-1e-9):0)):0;return{boxes,sqm:Math.round(boxes*per*1000)/1000,per}};
 function note(t){const n=$('#note');n.textContent=t;n.style.display=t?'block':'none'}
@@ -107,10 +111,13 @@ function render(){
   if(grp&&!groups.includes(grp))grp='';
   $('#chips').innerHTML=groups.length>1?['',...groups].map(g=>`<button class="chip${g===grp?' on':''}" data-g="${esc(g)}">${g?esc(g):'All sheets'}</button>`).join(''):'';
   const q=qtxt.toLowerCase();
-  const list=all.filter(p=>(!grp||p.group===grp)&&(!q||[p.name,p.code,p.loc,p.group,`${p.len}x${p.wid}`].join(' ').toLowerCase().includes(q)));
+  const fb=$('#fb').value;
+  const bodies=[...new Set(products.map(p=>sp(p).body).filter(Boolean))].sort();$('#fb').hidden=!bodies.length;
+  if(bodies.join('|')!==$('#fb').dataset.k){$('#fb').dataset.k=bodies.join('|');$('#fb').innerHTML='<option value="">All bodies</option>'+bodies.map(b=>`<option${b===fb?' selected':''}>${esc(b)}</option>`).join('')}
+  const list=all.filter(p=>(!grp||p.group===grp)&&(!fb||sp(p).body===fb)&&(!q||[p.name,p.code,p.loc,p.group,`${p.len}x${p.wid}`,...Object.values(sp(p))].join(' ').toLowerCase().includes(q)));
   $('#scope').textContent=grp?'Showing '+grp:'All sheets';
   $('#rows').innerHTML=list.slice(0,600).map(p=>{const b=stock(p);return `<tr>
-    <td class="first"><div class="tile">${swatch(p)}<div><b>${esc(p.name)}</b><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small></div></div></td>
+    <td class="first"><div class="tile">${swatch(p)}<div><button class="tname" data-info="${esc(p.id)}">${esc(p.name)}</button><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small>${specLine(p)?`<small class="spl">${esc(specLine(p))}</small>`:''}</div></div></td>
     <td data-l="Size (cm)" style="white-space:nowrap">${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid):'—'}</td>
     <td class="n" data-l="m² / box">${f2(sqmBox(p))}</td>
     <td class="n ${p.min&&b<=p.min?'low':''}" data-l="Cartons">${f2(b)}</td>
@@ -128,6 +135,7 @@ function render(){
 }
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;render()});
 $('#q').addEventListener('input',e=>{qtxt=e.target.value;render()});
+$('#fb').addEventListener('change',render);
 
 // ---------- sections: Stock / Reports / History / Team ----------
 const SECS=['stock','report','history','team'];
@@ -151,12 +159,21 @@ ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.close!==undef
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 
 $('#rows').addEventListener('click',e=>{const ph=e.target.closest('[data-pic]');
-  if(ph){const p=products.find(x=>x.id===ph.dataset.pic),src=p&&bigSrc(p);if(!src)return;
-    open(`<h2>${esc(p.name)}</h2><img class="big-pic" src="${esc(src)}" alt="${esc(p.name)}"><p style="color:var(--mute);margin:10px 0 0">${esc(p.group||'')} · ${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid)+' cm · ':''}${f2(stock(p))} cartons · ${f2(stockSqm(p))} m²</p><div class="row"><button class="btn" data-close>Close</button></div>`);return}
+  const inf=e.target.closest('[data-info]');
+  if(ph||inf){const p=products.find(x=>x.id===(ph||inf).dataset[ph?'pic':'info']);if(p)infoDialog(p);return}
   const b=e.target.closest('button[data-a]');if(!b)return;const p=products.find(x=>x.id===b.dataset.id);if(!p)return;
   if(b.dataset.a==='cart'){addToCart(p);render();return}
   if(b.dataset.a==='edit')editDialog(p);else if(b.dataset.a==='in')inDialog(p)});
 $('#addBtn').addEventListener('click',()=>editDialog());
+function infoDialog(p){const src=bigSrc(p),x=sp(p);
+  const rows=SPEC.filter(([k])=>x[k]&&k!=='url').map(([k,l])=>`<tr><th>${esc(l)}</th><td>${esc(x[k])}</td></tr>`).join('');
+  open(`<h2>${esc(p.name)}</h2>${src?`<img class="big-pic" src="${esc(src)}" alt="${esc(p.name)}">`:''}
+   <p style="color:var(--mute);margin:10px 0 6px">${esc(p.group||'')} · ${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid)+' cm · ':''}${f2(sqmBox(p))} m² per carton · ${f2(stock(p))} cartons · ${f2(stockSqm(p))} m² in stock</p>
+   <h3 class="sph">Specifications</h3>${rows?`<table class="spt">${rows}</table>`:'<p style="color:var(--mute)">No specifications yet.'+(isAdmin?' Tap Edit to add them.':'')+'</p>'}
+   ${x.url?`<p style="margin:8px 0 0;font-size:14px"><a href="${esc(x.url)}" target="_blank" rel="noopener">Maker's page for this tile ↗</a></p>`:''}
+   <div class="row">${isAdmin?`<button class="btn" id="infEdit">Edit</button>`:''}<button class="btn pri" data-close>Close</button></div>`);
+  $('#infEdit')?.addEventListener('click',()=>editDialog(p));
+}
 
 // shrink a photo to max 1000px JPEG so it loads fast on phones
 async function shrinkPic(file){
@@ -179,10 +196,13 @@ function editDialog(p){
    <div class="two"><label>Length (cm)<input name="len" inputmode="decimal" value="${esc(p.len||'')}"></label><label>Width (cm)<input name="wid" inputmode="decimal" value="${esc(p.wid||'')}"></label><label>Pieces / carton<input name="pcs" inputmode="decimal" value="${esc(p.pcs||'')}"></label></div>
    <div class="two"><label>m² per carton<input name="sqmBox" inputmode="decimal" value="${p.sqmBox>0?esc(p.sqmBox):''}" placeholder="auto"></label><label>Cartons in stock now<input name="boxes" inputmode="numeric" value="${n?0:esc(stock(p))}"></label><label>Warn below (cartons)<input name="min" inputmode="numeric" value="${esc(p.min||'')}"></label></div>
    <div class="picbox"><span>Picture</span><div class="picrow"><div class="picprev" id="pp"></div><div class="picbtns"><label class="btn">Take or choose photo<input type="file" id="pf" accept="image/*" hidden></label><button type="button" class="btn" id="prm">Remove picture</button></div></div><small id="pmsg"></small></div>
+   <details class="specbox"${Object.keys(sp(p)).length?'':' open'}><summary>Specifications</summary><div class="two">
+    ${SPEC.map(([k,l])=>`<label>${esc(l)}<input name="sp_${k}" value="${esc(sp(p)[k]||'')}"${k==='body'?' list="bodyList"':k==='rectified'?' list="ynList"':''}></label>`).join('')}
+    <datalist id="bodyList">${BODIES.map(b=>`<option value="${b}">`).join('')}</datalist><datalist id="ynList"><option value="Yes"><option value="No"></datalist></div></details>
    <label>Swatch colour (when there is no picture)<input name="color" type="color" value="${esc(p.color||'#d9d4cc')}"></label>
    <div class="calc" id="ec"></div><div class="err" id="ee"></div>
    <div class="row">${n?'':'<button type="button" class="btn bout" id="delB" style="margin-inline-end:auto">Delete</button>'}<button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
-  const fm=$('#ef'),read=()=>{const o={...p};for(const k of['name','group','code','loc','color'])o[k]=clean(fm[k].value);for(const k of['len','wid','pcs','sqmBox','min'])o[k]=num(fm[k].value);o.boxes=Math.max(0,Math.round(num(fm.boxes.value)));return o};
+  const fm=$('#ef'),read=()=>{const o={...p};for(const k of['name','group','code','loc','color'])o[k]=clean(fm[k].value);for(const k of['len','wid','pcs','sqmBox','min'])o[k]=num(fm[k].value);o.boxes=Math.max(0,Math.round(num(fm.boxes.value)));const x={};SPEC.forEach(([k])=>{const v=clean(fm['sp_'+k].value);if(v)x[k]=v});o.specs=x;return o};
   const upd=()=>{const o=read();$('#ec').innerHTML=`<span class="big">${f2(sqmBox(o))} m² per carton</span>${f2(sqmBox(o)*o.boxes)} m² in stock`};
   fm.addEventListener('input',upd);upd();
   let newBlob=null,newUrl='',picVal=p.pic||'';
@@ -540,8 +560,8 @@ function liveBook(){
   const groups=[...new Set(products.map(p=>p.group||'Tiles'))].sort((a,b)=>a.localeCompare(b));
   for(const g of groups){
     const list=products.filter(p=>(p.group||'Tiles')===g).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
-    const rows=[['Name','Code','Length cm','Width cm','Pieces / carton','m² / carton','Cartons','m² in stock','Location']];
-    list.forEach(p=>rows.push([p.name,p.code||'',p.len||'',p.wid||'',p.pcs||'',Math.round(sqmBox(p)*1000)/1000,stock(p),Math.round(stockSqm(p)*100)/100,p.loc||'']));
+    const rows=[['Name','Code','Length cm','Width cm','Pieces / carton','m² / carton','Cartons','m² in stock','Location','Body','Type','Finish','Use','Rectified','Thickness mm','Look','Absorption']];
+    list.forEach(p=>{const x=sp(p);rows.push([p.name,p.code||'',p.len||'',p.wid||'',p.pcs||'',Math.round(sqmBox(p)*1000)/1000,stock(p),Math.round(stockSqm(p)*100)/100,p.loc||'',x.body||'',x.family||'',x.finish||'',x.use||'',x.rectified||'',x.thickness||'',x.appearance||'',x.absorption||''])});
     rows.push(['Total','','','','','',list.reduce((s,p)=>s+stock(p),0),Math.round(list.reduce((s,p)=>s+stockSqm(p),0)*100)/100,'']);
     let n=String(g).replace(/[\[\]:*?\/\\]/g,' ').slice(0,31).trim()||'Sheet',b=n,i=2;while(used.has(n.toLowerCase()))n=b.slice(0,28)+' '+(i++);used.add(n.toLowerCase());
     const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:34},{wch:10},{wch:9},{wch:9},{wch:12},{wch:11},{wch:9},{wch:12},{wch:12}];

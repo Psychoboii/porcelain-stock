@@ -91,6 +91,9 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .big-pic{width:100%;max-height:62vh;object-fit:contain;border-radius:12px;background:var(--grout);display:block}
 .sw{flex:none;width:44px;height:44px;display:grid;place-items:center}
 .sw i{display:block;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12),0 2px 4px rgba(0,0,0,.12)}
+.tname{display:block;font:inherit;font-weight:600;color:var(--ink);background:none;border:0;padding:0;text-align:start;cursor:pointer}.tname:hover{text-decoration:underline}.spl{display:block;color:var(--acc)!important;font-size:12px;margin-top:1px}
+.sph{font-size:16px;margin:14px 0 6px}.spt{width:100%;border-collapse:collapse;font-size:14px}.spt th,.spt td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:start;background:none;font-weight:400}.spt th{color:var(--mute);width:45%}
+.specbox{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:4px 0}.specbox summary{cursor:pointer;font-weight:600;padding:4px 0}
 .tile b{display:block;font-weight:600}.tile small{color:var(--mute)}
 .low{color:var(--out);font-weight:600}
 .acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
@@ -105,7 +108,8 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 </style>
 <div class="wrap" data-sec="stock">
   <div class="tools">
-    <input type="search" id="q" placeholder="Search name, code, size or location">
+    <input type="search" id="q" placeholder="Search name, code, size, body, finish…">
+    <select id="fb" class="sel" hidden aria-label="Body"></select>
     <button class="btn pri own" id="addBtn">+ Add tile</button>
     <label class="btn own" style="display:inline-flex;align-items:center">Import Excel<input type="file" id="xl" accept=".xlsx,.xls,.csv" hidden></label>
     <button class="btn own" id="xvBtn">Excel sheet</button>
@@ -243,6 +247,6 @@ body.hascart{padding-bottom:84px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
