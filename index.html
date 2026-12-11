@@ -55,12 +55,12 @@ body.staff .own{display:none!important}
   <h1>Porcelain stock</h1>
   <p>Tiles in and out, counted in cartons and square metres.</p>
   <div class="note" id="note"></div>
-  <div class="nrow own" id="notifRow" hidden><span id="notifT"></span><button class="btn sm" id="notifB" hidden></button></div>
-  <div class="alert own" id="alert" hidden role="status"><b>New stock out</b><span id="alT"></span><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn pri" id="alGo">See report</button><button class="btn" id="alOk">Mark as seen</button></div></div>
+  <div class="nrow mgr" id="notifRow" hidden><span id="notifT"></span><button class="btn sm" id="notifB" hidden></button></div>
+  <div class="alert mgr" id="alert" hidden role="status"><b>New stock out</b><span id="alT"></span><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn pri" id="alGo">See report</button><button class="btn" id="alOk">Mark as seen</button></div></div>
 </header>
 </div>
-<nav class="tabs own" id="tabs" aria-label="Sections"><div class="tabsin">
-  <button data-t="stock" class="on">Stock</button><button data-t="report">Reports</button><button data-t="history">History</button><button data-t="team">Team</button>
+<nav class="tabs" id="tabs" aria-label="Sections"><div class="tabsin">
+  <button data-t="stock" class="on">Stock</button><button data-t="report" id="tabRep">Reports</button><button data-t="history" class="own">History</button><button data-t="team" class="own">Team</button>
 </div></nav>
 <div class="wrap" data-sec="stock">
 <p id="scope" style="margin:16px 0 0;font-weight:600"></p>
@@ -125,6 +125,12 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 <style>
 .hist{margin:20px auto 48px}
 [data-sec][hidden]{display:none!important}
+body.plain .mgr{display:none!important}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin:0 0 14px;font-size:14px;color:var(--mute)}.roles div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.roles b{display:block;color:var(--ink);margin-bottom:2px}
+.trow,.prow2{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line)}.trow:last-child,.prow2:last-child{border-bottom:0}
+.prow2 .ctl{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.prow2 .sel{min-height:40px;font-size:14px}
+.rb{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--grout);margin-inline-start:8px}.rb.admin{background:var(--acc);color:var(--bg)}.rb.lead{background:var(--in);color:var(--bg)}
+.tm{font-size:12px;color:var(--mute);margin-inline-start:6px}
 .tabs{position:sticky;top:0;z-index:8;background:var(--bg);border-bottom:1px solid var(--line);margin-top:14px}
 .tabsin{max-width:1240px;margin:0 auto;padding:8px max(4vw,14px);display:flex;gap:6px;overflow-x:auto}
 .tabs button{flex:1 0 auto;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-weight:600;font-size:15px;cursor:pointer}
@@ -142,17 +148,21 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .mv small{grid-column:2/4;color:var(--mute)}
 .mv .q{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 </style>
-<div class="wrap hist own" id="repWrap" data-sec="report" hidden>
-  <h2>Stock out report</h2>
-  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Only admins see this. Who took what, how many m², and when.</p>
-  <div class="tools"><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
+<div class="wrap hist" id="repWrap" data-sec="report" hidden>
+  <h2 id="repH">Stock out report</h2>
+  <p id="repP" style="color:var(--mute);margin:0 0 12px;font-size:14px">Who took what, how many m², and when.</p>
+  <div class="tools"><select id="rpt" class="sel own"><option value="">All teams</option></select><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
   <div class="stats" id="rpSum"></div>
   <div id="rpPeople"></div>
   <div id="moves" class="ledger" style="padding:4px 0"></div>
 </div>
 <div class="wrap hist own" id="teamWrap" data-sec="team" hidden>
-  <h2>Team</h2>
-  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Give each person their own login. Staff can only take stock out; admins can do everything and get notifications.</p>
+  <h2>Teams</h2>
+  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Split your people into teams. Each team can have a team admin who sees only that team's stock-outs.</p>
+  <div class="tools"><button class="btn pri" id="addTeam">+ New team</button></div>
+  <div id="teams" class="ledger" style="padding:4px 0;margin-bottom:26px"></div>
+  <h2>People</h2>
+  <div class="roles"><div><b>Owner admin</b>Controls everything: tiles, stock, all reports, history, teams and people.</div><div><b>Team admin</b>Takes stock out and sees only their own team's stock-outs. Gets notified for their team.</div><div><b>Staff</b>Takes stock out and sees only what they took themselves.</div></div>
   <div class="tools"><button class="btn pri" id="addPerson">+ Add person</button></div>
   <div id="team" class="ledger" style="padding:4px 0"></div>
 </div>
@@ -233,6 +243,6 @@ body.hascart{padding-bottom:84px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

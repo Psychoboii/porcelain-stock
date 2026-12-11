@@ -11,7 +11,9 @@ const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=
 const COLORS=['#d9d4cc','#b9b3aa','#8e8a85','#e9e6df','#c7b299','#6e6a66','#a8b4b8','#efe9e0'];
 const DOMAIN='porcelain.example.com';
 
-let sb=null,me=null,isAdmin=false,myName='';
+let sb=null,me=null,isAdmin=false,isLead=false,myName='',teams=[],people=[];
+const ROLE_NAME={admin:'Owner admin',lead:'Team admin',staff:'Staff'};
+const teamName=id=>(teams.find(t=>t.id===id)||{}).name||'';
 let products=[],orders=[],movesH=[],logs=[],qtxt='',grp='',pics={};
 let cart=[];try{cart=JSON.parse(lsGet('porcelain-cart')||'[]')}catch(e){cart=[]}
 
@@ -53,16 +55,29 @@ $('#logout').addEventListener('click',async()=>{await sb.auth.signOut();location
 async function boot(session){
   $('#login').hidden=true;
   const {data:prof}=await sb.from('profiles').select('*').eq('id',session.user.id).single();
-  me={id:session.user.id,...(prof||{})};isAdmin=me.role==='admin';myName=me.full_name||me.username||'';
-  document.body.classList.toggle('staff',!isAdmin);
-  $('#who').textContent=`${myName||session.user.email} · ${isAdmin?'Admin':'Staff'}`;
+  me={id:session.user.id,...(prof||{})};isAdmin=me.role==='admin';isLead=me.role==='lead';myName=me.full_name||me.username||'';
+  document.body.classList.toggle('staff',!isAdmin);document.body.classList.toggle('plain',!isAdmin&&!isLead);
+  await loadTeams();
+  const tn=teamName(me.team_id);
+  $('#who').textContent=`${myName||session.user.email} · ${ROLE_NAME[me.role]||'Staff'}${tn?' · '+tn:''}`;
+  $('#tabRep').textContent=isAdmin?'Reports':isLead?'Team report':'My stock outs';
+  $('#repH').textContent=isAdmin?'Stock out report':isLead?`${tn||'Team'} report`:'My stock outs';
+  $('#repP').textContent=isAdmin?'Everyone, every team. Who took what, how many m², and when.':isLead?(tn?`Only ${tn}. Who in your team took what, how many m², and when.`:'You are not in a team yet, so you only see your own stock-outs. Ask the owner to put you in a team.'):'Only what you took out yourself.';
   await loadProducts();
   sb.channel('stock').on('postgres_changes',{event:'*',schema:'public',table:'products'},p=>{
     if(p.eventType==='DELETE'){products=products.filter(x=>x.id!==p.old.id)}
     else{const r=fromDb(p.new),i=products.findIndex(x=>x.id===r.id);i<0?products.push(r):products[i]=r}
     render();
   }).subscribe();
-  if(isAdmin){
+  if(!isAdmin&&!isLead){loadReport()}
+  if(isLead){
+    await loadReport();
+    sb.channel('orders').on('postgres_changes',{event:'INSERT',schema:'public',table:'orders'},async p=>{
+      await loadReport();const o=orders.find(x=>x.id===p.new.id);if(o&&o.user_id!==me.id)toastOrder(o);
+    }).subscribe();
+    setupPush();
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadProducts();loadReport()}});
+  }else if(isAdmin){
     await Promise.all([loadReport(),loadHistory()]);
     sb.channel('orders').on('postgres_changes',{event:'INSERT',schema:'public',table:'orders'},async p=>{
       await loadReport();await loadHistory();const o=orders.find(x=>x.id===p.new.id);if(o&&o.user_id!==me.id)toastOrder(o);
@@ -70,7 +85,7 @@ async function boot(session){
     setupPush();loadTeam();
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadProducts();loadReport();loadHistory()}});
   }else{
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadProducts()});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadProducts();loadReport()}});
   }
   showSec(fromHash(),true);
 }
@@ -118,12 +133,12 @@ $('#q').addEventListener('input',e=>{qtxt=e.target.value;render()});
 const SECS=['stock','report','history','team'];
 const fromHash=()=>{const h=location.hash.replace('#','');return SECS.includes(h)?h:'stock'};
 function showSec(t,quiet){
-  if(!isAdmin)t='stock';if(!SECS.includes(t))t='stock';
+  if(!SECS.includes(t)||(!isAdmin&&!['stock','report'].includes(t)))t='stock';
   document.querySelectorAll('[data-sec]').forEach(el=>el.hidden=el.dataset.sec!==t);
   document.querySelectorAll('#tabs [data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);b.setAttribute('aria-current',b.dataset.t===t?'page':'false')});
   if(location.hash.replace('#','')!==(t==='stock'?'':t))window.history.replaceState(null,'',t==='stock'?location.pathname+location.search:'#'+t);
   if(!quiet)window.scrollTo(0,0);
-  if(isAdmin&&!quiet){if(t==='report')loadReport();else if(t==='history')loadHistory();else if(t==='team')loadTeam()}
+  if(!quiet){if(t==='report')loadReport();else if(isAdmin&&t==='history')loadHistory();else if(isAdmin&&t==='team')loadTeam()}
 }
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)showSec(b.dataset.t)});
 window.addEventListener('hashchange',()=>showSec(fromHash()));
@@ -270,13 +285,13 @@ function orderDialog(){
     const its=(o&&o.order_items)||[],sq=its.reduce((s,w)=>s+num(w.sqm),0),bx=its.reduce((s,w)=>s+num(w.boxes),0);
     open(`<h2>Saved</h2><p>Order ${esc(code(data.code))}: ${its.length} tile${its.length>1?'s':''} · ${bx} cartons = ${f2(sq)} m² taken out for ${esc(fr)}.</p><div class="row"><button class="btn" id="slipNow">Print slip</button><button class="btn pri" data-close>Done</button></div>`);
     $('#slipNow').addEventListener('click',()=>o&&printSlip(o));
-    if(isAdmin){loadReport();loadHistory()}
+    loadReport();if(isAdmin)loadHistory();
   });
 }
 
 // ---------- stock out report (admins) ----------
 async function loadReport(){
-  if(!isAdmin)return;
+  if(!me)return;
   const per=$('#rp').value;let q=sb.from('orders').select('*,order_items(*)').order('created_at',{ascending:false}).limit(1000);
   if(per==='today'){const d=new Date();d.setHours(0,0,0,0);q=q.gte('created_at',d.toISOString())}
   else if(per!=='all')q=q.gte('created_at',new Date(Date.now()-num(per)*864e5).toISOString());
@@ -284,17 +299,20 @@ async function loadReport(){
   orders=data||[];renderReport();
 }
 // one row per tile line, newest first, undone lines left out
+const teamOk=o=>{const t=isAdmin?$('#rpt').value:'';return !t||(t==='none'?!o.team_id:o.team_id===t)};
 function reportRows(){
   const who=$('#rpp').value,rows=[];
-  orders.forEach(o=>{if(who&&clean(o.taken_by).toLowerCase()!==who)return;
+  orders.forEach(o=>{if(!teamOk(o))return;if(who&&clean(o.taken_by).toLowerCase()!==who)return;
     (o.order_items||[]).forEach(i=>{if(!i.undone)rows.push({...i,t:o.created_at,order:o.id,ocode:o.code,by:o.taken_by,for:o.customer,phone:o.phone,addr:o.address,note:o.note,uid:o.user_id})})});
   return rows;
 }
 function orderGroups(){const who=$('#rpp').value;
-  return orders.filter(o=>!who||clean(o.taken_by).toLowerCase()===who).map(o=>({...o,items:(o.order_items||[]).filter(i=>!i.undone)})).filter(o=>o.items.length)}
+  return orders.filter(o=>teamOk(o)&&(!who||clean(o.taken_by).toLowerCase()===who)).map(o=>({...o,items:(o.order_items||[]).filter(i=>!i.undone)})).filter(o=>o.items.length)}
 function renderReport(){
-  if(!isAdmin)return;
-  const names=[...new Set(orders.map(o=>clean(o.taken_by).toLowerCase()).filter(Boolean))].sort(),cur=$('#rpp').value;
+  if(!me)return;
+  if(isAdmin){const ct=$('#rpt').value;$('#rpt').innerHTML='<option value="">All teams</option>'+teams.map(t=>`<option value="${esc(t.id)}"${t.id===ct?' selected':''}>${esc(t.name)}</option>`).join('')+`<option value="none"${ct==='none'?' selected':''}>No team</option>`;$('#rpt').hidden=!teams.length}
+  const names=[...new Set(orders.filter(teamOk).map(o=>clean(o.taken_by).toLowerCase()).filter(Boolean))].sort(),cur=$('#rpp').value;
+  $('#rpp').hidden=!isAdmin&&!isLead;
   $('#rpp').innerHTML='<option value="">Everyone</option>'+names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('');
   const rows=reportRows(),sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0),gs=orderGroups();
   $('#rpSum').innerHTML=`<div class="stat"><span>m² taken out</span><b>${f2(sq)}</b></div><div class="stat"><span>Cartons</span><b>${f2(bx)}</b></div><div class="stat"><span>Orders</span><b>${gs.length}</b></div>`;
@@ -302,17 +320,17 @@ function renderReport(){
   const mx=Math.max(1,...Object.values(byP));
   $('#rpPeople').innerHTML=Object.entries(byP).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="pp"><span>${esc(n)}</span><i><s style="width:${Math.max(2,v/mx*100)}%"></s></i><b>${f2(v)} m²</b></div>`).join('');
   $('#moves').innerHTML=gs.length?gs.slice(0,300).map((o,gix)=>{const s=o.items.reduce((a,w)=>a+num(w.sqm),0),b=o.items.reduce((a,w)=>a+num(w.boxes),0);
-    return `<div class="ord"><div class="ordh"><div><b>${esc(o.taken_by)||'No name'}</b> → ${esc(o.customer)||'—'}${o.phone||o.address?`<br><small class="cust">${o.phone?'☎ '+esc(o.phone):''}${o.phone&&o.address?' · ':''}${esc(o.address||'')}</small>`:''}<br><small>${esc(when(o.created_at))} · order ${esc(code(o.code))}${o.note?' · '+esc(o.note):''}</small></div>
+    return `<div class="ord"><div class="ordh"><div><b>${esc(o.taken_by)||'No name'}</b> → ${esc(o.customer)||'—'}${o.phone||o.address?`<br><small class="cust">${o.phone?'☎ '+esc(o.phone):''}${o.phone&&o.address?' · ':''}${esc(o.address||'')}</small>`:''}<br><small>${esc(when(o.created_at))} · order ${esc(code(o.code))}${isAdmin&&o.team_id&&teamName(o.team_id)?' · '+esc(teamName(o.team_id)):''}${o.note?' · '+esc(o.note):''}</small></div>
       <div class="ordt"><b>${b} ctn · ${f2(s)} m²</b><button class="btn sm" data-slip="${gix}">Print</button></div></div>
       ${o.items.map(w=>{const pc=pieces(w);return `<div class="ordi"><span>${esc(w.tile)}</span><span class="q">${f2(num(w.boxes))} ctn${pc!=null?` · ${pc} tiles`:''} · <b>${f2(num(w.sqm))} m²</b></span></div>`}).join('')}</div>`}).join(''):'<p style="color:var(--mute);padding:12px 16px">No stock taken out in this period.</p>';
   window.__groups=gs;
   // catch-up box: orders by others since you last looked
-  const seen=+(lsGet('porcelain-seen')||0),fresh=orders.filter(o=>+new Date(o.created_at)>seen&&o.user_id!==me.id);
+  const seen=+(lsGet('porcelain-seen')||0),fresh=(isAdmin||isLead)?orders.filter(o=>+new Date(o.created_at)>seen&&o.user_id!==me.id):[];
   if(fresh.length&&seen){$('#alert').hidden=false;const l=fresh[0];
     $('#alT').textContent=`${fresh.length} new order${fresh.length>1?'s':''}. Latest: ${l.taken_by} for ${l.customer}, ${when(l.created_at)}.`;document.title=`(${fresh.length}) Porcelain stock`}
   else{$('#alert').hidden=true;document.title='Porcelain stock';if(!seen)lsSet('porcelain-seen',String(Date.now()))}
 }
-$('#rp').addEventListener('change',loadReport);$('#rpp').addEventListener('change',renderReport);
+$('#rp').addEventListener('change',loadReport);$('#rpt').addEventListener('change',()=>{$('#rpp').value='';renderReport()});$('#rpp').addEventListener('change',renderReport);
 $('#moves').addEventListener('click',e=>{const b=e.target.closest('[data-slip]');if(!b)return;const o=(window.__groups||[])[+b.dataset.slip];if(o)printSlip({...o,order_items:o.items})});
 $('#alOk').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));renderReport()});
 $('#alGo').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));$('#rp').value='today';loadReport();showSec('report')});
@@ -324,7 +342,8 @@ $('#rpPrint').addEventListener('click',()=>{
   const rows=reportRows(),perTxt=$('#rp').selectedOptions[0].textContent,whoTxt=$('#rpp').selectedOptions[0].textContent;
   const sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0);
   const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=byP[k]||{s:0,b:0,n:new Set()};byP[k].s+=num(w.sqm);byP[k].b+=num(w.boxes);byP[k].n.add(w.order)});
-  printHtml('Stock out report',`<h1>Stock out report</h1><p class="sub">${esc(perTxt)} · ${esc(whoTxt)} · printed ${esc(new Date().toLocaleString('en-GB'))}</p>
+  const ttl=isAdmin?('Stock out report'+($('#rpt').value?' — '+$('#rpt').selectedOptions[0].textContent:'')):$('#repH').textContent;
+  printHtml(ttl,`<h1>${esc(ttl)}</h1><p class="sub">${esc(perTxt)} · ${esc(whoTxt)} · printed ${esc(new Date().toLocaleString('en-GB'))}</p>
 <div class="sum"><div>m² taken out<b>${f2(sq)}</b></div><div>Cartons<b>${f2(bx)}</b></div><div>Orders<b>${new Set(rows.map(r=>r.order)).size}</b></div></div>
 <h2>By person</h2><table><thead><tr><th>Taken by</th><th class="n">Orders</th><th class="n">Cartons</th><th class="n">m²</th></tr></thead><tbody>
 ${Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v.n.size}</td><td class="n">${f2(v.b)}</td><td class="n">${f2(v.s)}</td></tr>`).join('')}</tbody></table>
@@ -382,33 +401,70 @@ $('#hist').addEventListener('click',async e=>{
 
 // ---------- team (admins) ----------
 async function team(body){const {data,error}=await sb.functions.invoke('team',{body});if(error){let m=error.message;try{m=(await error.context.json()).error||m}catch(x){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
+async function loadTeams(){const {data}=await sb.from('teams').select('*').order('name');teams=data||[]}
 async function loadTeam(){
-  try{const d=await team({action:'list'});
-    $('#team').innerHTML=(d.people||[]).map(p=>`<div class="prow"><div><b>${esc(p.full_name||p.username)}</b><span class="role${p.role==='admin'?' a':''}">${p.role==='admin'?'Admin':'Staff'}</span><br><small>Username: ${esc(p.username)}${p.id===d.me?' · you':''}</small></div>
-      <div class="acts">${p.id===d.me?'':`<button class="btn sm" data-tp="${esc(p.id)}">New password</button><button class="btn sm" data-tr="${esc(p.id)}" data-role="${p.role==='admin'?'staff':'admin'}">Make ${p.role==='admin'?'staff':'admin'}</button><button class="btn sm bout" data-td="${esc(p.id)}">Remove</button>`}</div></div>`).join('')}
-  catch(e){$('#team').innerHTML=`<p style="color:var(--mute);padding:12px 16px">Team list unavailable: ${esc(e.message)}. Check that the "team" function is set up.</p>`}
+  if(!isAdmin)return;
+  await loadTeams();
+  const {data,error}=await sb.from('profiles').select('id,username,full_name,role,team_id,created_at').order('created_at');
+  if(error){$('#team').innerHTML=`<p style="color:var(--mute);padding:12px 16px">People list unavailable: ${esc(error.message)}</p>`;return}
+  people=data||[];
+  $('#teams').innerHTML=teams.length?teams.map(t=>{const m=people.filter(p=>p.team_id===t.id),ld=m.filter(p=>p.role==='lead');
+    return `<div class="trow"><div><b>${esc(t.name)}</b><br><small style="color:var(--mute)">${m.length} ${m.length===1?'person':'people'} · team admin: ${ld.length?ld.map(p=>esc(p.full_name||p.username)).join(', '):'<span class="low">none yet</span>'}</small></div>
+      <div class="acts"><button class="btn sm" data-tn="${esc(t.id)}">Rename</button><button class="btn sm bout" data-tx="${esc(t.id)}">Delete</button></div></div>`}).join('')
+    :'<p style="color:var(--mute);padding:12px 16px">No teams yet. Tap <b>+ New team</b> to make one, then put people in it below.</p>';
+  const topt=cur=>`<option value="">No team</option>`+teams.map(t=>`<option value="${esc(t.id)}"${t.id===cur?' selected':''}>${esc(t.name)}</option>`).join('');
+  $('#team').innerHTML=people.map(p=>{const you=p.id===me.id;
+    return `<div class="prow2" data-pid="${esc(p.id)}"><div><b>${esc(p.full_name||p.username)}</b><span class="rb ${esc(p.role)}">${ROLE_NAME[p.role]||p.role}</span>${p.team_id?`<span class="tm">${esc(teamName(p.team_id))}</span>`:''}<br><small style="color:var(--mute)">Username: ${esc(p.username)}${you?' · you':''}${p.role==='lead'&&!p.team_id?' · <span class="low">pick a team so they can see it</span>':''}</small></div>
+      <div class="ctl"><select class="sel" data-role aria-label="Role">${['admin','lead','staff'].map(r=>`<option value="${r}"${r===p.role?' selected':''}>${ROLE_NAME[r]}</option>`).join('')}</select>
+      <select class="sel" data-team aria-label="Team">${topt(p.team_id)}</select>
+      ${you?'':`<button class="btn sm" data-tp="${esc(p.id)}">New password</button><button class="btn sm bout" data-td="${esc(p.id)}">Remove</button>`}</div></div>`}).join('');
 }
+async function setPerson(id,patch,sel){
+  sel.disabled=true;const {error}=await sb.from('profiles').update(patch).eq('id',id);sel.disabled=false;
+  if(error){alertMsg('Could not change that: '+errMsg(error));}
+  await loadTeam();if(id===me.id&&patch.role&&patch.role!=='admin')location.reload();
+}
+function alertMsg(t){open(`<h2>Not changed</h2><p>${esc(t)}</p><div class="row"><button class="btn pri" data-close>OK</button></div>`)}
+$('#team').addEventListener('change',e=>{const row=e.target.closest('[data-pid]');if(!row)return;const id=row.dataset.pid;
+  if(e.target.matches('[data-role]'))setPerson(id,{role:e.target.value},e.target);
+  if(e.target.matches('[data-team]'))setPerson(id,{team_id:e.target.value||null},e.target)});
+function teamDialog(t){
+  open(`<h2>${t?'Rename team':'New team'}</h2><form class="f" id="tf"><label>Team name<input name="n" required value="${esc(t?t.name:'')}" placeholder="e.g. Showroom, Warehouse, Sales team 1"></label><div class="err" id="te"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
+  $('#tf').addEventListener('submit',async e=>{e.preventDefault();const n=clean(e.target.n.value);if(!n)return;
+    const {error}=t?await sb.from('teams').update({name:n}).eq('id',t.id):await sb.from('teams').insert({name:n});
+    if(error){$('#te').textContent=/duplicate|unique/i.test(error.message)?'There is already a team with that name.':error.message;return}
+    close();loadTeam()});
+}
+$('#addTeam').addEventListener('click',()=>teamDialog());
+$('#teams').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.tn){teamDialog(teams.find(t=>t.id===b.dataset.tn));return}
+  if(b.dataset.tx){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again';setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent='Delete'}},4000);return}
+    b.disabled=true;const {error}=await sb.from('teams').delete().eq('id',b.dataset.tx);if(error){b.disabled=false;b.textContent=error.message;return}loadTeam()}});
 
 $('#addPerson').addEventListener('click',()=>{
   open(`<h2>Add person</h2><form class="f" id="pf">
     <label>Name<input name="full_name" required placeholder="e.g. Karim Hassan"></label>
     <div class="two"><label>Username (for logging in)<input name="username" required autocapitalize="none" placeholder="karim"></label><label>Password<input name="password" required minlength="6" autocomplete="new-password"></label></div>
-    <label>Role<select name="role"><option value="staff">Staff — can only take stock out</option><option value="admin">Admin — everything, gets notifications</option></select></label>
+    <label>Role<select name="role"><option value="staff">Staff — takes stock out, sees only their own</option><option value="lead">Team admin — sees only their team's stock-outs</option><option value="admin">Owner admin — controls everything</option></select></label>
+    <label>Team<select name="team"><option value="">No team</option>${teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
     <div class="err" id="pe"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Add</button></div></form>`);
-  $('#pf').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,btn=f.querySelector('.pri');btn.disabled=true;
-    try{await team({action:'create',full_name:clean(f.full_name.value),username:clean(f.username.value).toLowerCase(),password:f.password.value,role:f.role.value});
-      open(`<h2>Added</h2><p>Give them these to log in:</p><div class="calc">Username: <b>${esc(clean(f.username.value).toLowerCase())}</b><br>Password: <b>${esc(f.password.value)}</b></div><div class="row"><button class="btn pri" data-close>Done</button></div>`);loadTeam()}
-    catch(err){btn.disabled=false;$('#pe').textContent=err.message}});
+  $('#pf').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,btn=f.querySelector('.pri');
+    if(f.role.value==='lead'&&!f.team.value){$('#pe').textContent='Pick the team this team admin looks after.';return}
+    btn.disabled=true;const un=clean(f.username.value).toLowerCase();
+    try{const r=await team({action:'create',full_name:clean(f.full_name.value),username:un,password:f.password.value,role:f.role.value==='admin'?'admin':'staff'});
+      let id=r&&(r.id||(r.user&&r.user.id));
+      if(!id){const {data}=await sb.from('profiles').select('id').eq('username',un).maybeSingle();id=data&&data.id}
+      if(id){const {error}=await sb.from('profiles').update({role:f.role.value,team_id:f.team.value||null}).eq('id',id);if(error)throw error}
+      open(`<h2>Added</h2><p>Give them these to log in:</p><div class="calc">Username: <b>${esc(un)}</b><br>Password: <b>${esc(f.password.value)}</b><br>Role: <b>${ROLE_NAME[f.role.value]}</b>${f.team.value?`<br>Team: <b>${esc(teamName(f.team.value))}</b>`:''}</div><div class="row"><button class="btn pri" data-close>Done</button></div>`);loadTeam()}
+    catch(err){btn.disabled=false;$('#pe').textContent=errMsg(err)}});
 });
 $('#team').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
   try{
     if(b.dataset.tp){open(`<h2>New password</h2><form class="f" id="npf"><label>New password<input name="p" required minlength="6" autocomplete="new-password"></label><div class="err" id="npe"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
       $('#npf').addEventListener('submit',async ev=>{ev.preventDefault();try{await team({action:'password',id:b.dataset.tp,password:ev.target.p.value});close()}catch(err){$('#npe').textContent=err.message}});return}
+    if(!b.dataset.td)return;
     if(!b.dataset.sure){b.dataset.sure=1;b.dataset.t=b.textContent;b.textContent='Tap again';setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent=b.dataset.t}},4000);return}
-    b.disabled=true;
-    if(b.dataset.tr)await team({action:'role',id:b.dataset.tr,role:b.dataset.role});
-    if(b.dataset.td)await team({action:'delete',id:b.dataset.td});
-    loadTeam();
+    b.disabled=true;await team({action:'delete',id:b.dataset.td});loadTeam();
   }catch(err){b.disabled=false;b.textContent=err.message}
 });
 
