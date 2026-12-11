@@ -72,7 +72,7 @@ async function boot(session){
   }else{
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadProducts()});
   }
-  if(location.hash==='#report'&&isAdmin)setTimeout(()=>$('#repWrap').scrollIntoView(),300);
+  showSec(fromHash(),true);
 }
 async function loadProducts(){
   const all=[];for(let from=0;;from+=1000){const {data,error}=await sb.from('products').select('*').range(from,from+999);if(error){note('Could not load stock: '+error.message);break}all.push(...data);if(data.length<1000)break}
@@ -113,6 +113,20 @@ function render(){
 }
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;render()});
 $('#q').addEventListener('input',e=>{qtxt=e.target.value;render()});
+
+// ---------- sections: Stock / Reports / History / Team ----------
+const SECS=['stock','report','history','team'];
+const fromHash=()=>{const h=location.hash.replace('#','');return SECS.includes(h)?h:'stock'};
+function showSec(t,quiet){
+  if(!isAdmin)t='stock';if(!SECS.includes(t))t='stock';
+  document.querySelectorAll('[data-sec]').forEach(el=>el.hidden=el.dataset.sec!==t);
+  document.querySelectorAll('#tabs [data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);b.setAttribute('aria-current',b.dataset.t===t?'page':'false')});
+  if(location.hash.replace('#','')!==(t==='stock'?'':t))window.history.replaceState(null,'',t==='stock'?location.pathname+location.search:'#'+t);
+  if(!quiet)window.scrollTo(0,0);
+  if(isAdmin&&!quiet){if(t==='report')loadReport();else if(t==='history')loadHistory();else if(t==='team')loadTeam()}
+}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)showSec(b.dataset.t)});
+window.addEventListener('hashchange',()=>showSec(fromHash()));
 
 // ---------- dialogs ----------
 const ov=$('#ov'),dlg=$('#dlg');
@@ -301,7 +315,7 @@ function renderReport(){
 $('#rp').addEventListener('change',loadReport);$('#rpp').addEventListener('change',renderReport);
 $('#moves').addEventListener('click',e=>{const b=e.target.closest('[data-slip]');if(!b)return;const o=(window.__groups||[])[+b.dataset.slip];if(o)printSlip({...o,order_items:o.items})});
 $('#alOk').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));renderReport()});
-$('#alGo').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));$('#rp').value='today';loadReport();$('#repWrap').scrollIntoView({behavior:'smooth'})});
+$('#alGo').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));$('#rp').value='today';loadReport();showSec('report')});
 $('#rpCopy').addEventListener('click',async()=>{const rows=reportRows();
   const t=[['When','Order','Sheet','Tile','m2','Cartons','Tiles','Taken by','Customer','Phone','Address','Note'],...rows.map(w=>[new Date(w.t).toLocaleString('en-GB'),code(w.ocode),w.grp,w.tile,f2(num(w.sqm)),w.boxes,pieces(w)??'',w.by,w.for,w.phone||'',w.addr||'',w.note||''])].map(r=>r.join('\t')).join('\n');
   const b=$('#rpCopy');try{await navigator.clipboard.writeText(t);b.textContent='Copied, paste into Excel'}catch(e){b.textContent='Copy not allowed here'}setTimeout(()=>b.textContent='Copy report',2500)});
@@ -374,7 +388,7 @@ async function loadTeam(){
       <div class="acts">${p.id===d.me?'':`<button class="btn sm" data-tp="${esc(p.id)}">New password</button><button class="btn sm" data-tr="${esc(p.id)}" data-role="${p.role==='admin'?'staff':'admin'}">Make ${p.role==='admin'?'staff':'admin'}</button><button class="btn sm bout" data-td="${esc(p.id)}">Remove</button>`}</div></div>`).join('')}
   catch(e){$('#team').innerHTML=`<p style="color:var(--mute);padding:12px 16px">Team list unavailable: ${esc(e.message)}. Check that the "team" function is set up.</p>`}
 }
-$('#teamGo').addEventListener('click',()=>$('#teamWrap').scrollIntoView({behavior:'smooth'}));
+
 $('#addPerson').addEventListener('click',()=>{
   open(`<h2>Add person</h2><form class="f" id="pf">
     <label>Name<input name="full_name" required placeholder="e.g. Karim Hassan"></label>
@@ -427,7 +441,7 @@ function toastOrder(o){
   const el=document.createElement('div');el.className='toast';el.setAttribute('role','alert');
   el.innerHTML='<b>Stock out</b><span></span><div class="trow"><button class="btn sm" data-k="see">See</button><button class="btn sm" data-k="print">Print slip</button><button class="btn sm" data-k="x">Close</button></div>';
   el.querySelector('span').textContent=msg;
-  el.addEventListener('click',e=>{const k=e.target.dataset.k;if(k==='see'){$('#repWrap').scrollIntoView({behavior:'smooth'});el.remove()}if(k==='print')printSlip(o);if(k==='x')el.remove()});
+  el.addEventListener('click',e=>{const k=e.target.dataset.k;if(k==='see'){showSec('report');el.remove()}if(k==='print')printSlip(o);if(k==='x')el.remove()});
   $('#toasts').prepend(el);setTimeout(()=>el.remove(),30000);
   try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){}
 }

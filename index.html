@@ -51,13 +51,18 @@ body.staff .own{display:none!important}
 </style>
 <div class="wrap">
 <header>
-  <div class="ubar"><span id="who"></span><span><button id="teamGo" class="own">Team</button> · <button id="logout">Log out</button></span></div>
+  <div class="ubar"><span id="who"></span><span><button id="logout">Log out</button></span></div>
   <h1>Porcelain stock</h1>
   <p>Tiles in and out, counted in cartons and square metres.</p>
   <div class="note" id="note"></div>
   <div class="nrow own" id="notifRow" hidden><span id="notifT"></span><button class="btn sm" id="notifB" hidden></button></div>
   <div class="alert own" id="alert" hidden role="status"><b>New stock out</b><span id="alT"></span><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn pri" id="alGo">See report</button><button class="btn" id="alOk">Mark as seen</button></div></div>
 </header>
+</div>
+<nav class="tabs own" id="tabs" aria-label="Sections"><div class="tabsin">
+  <button data-t="stock" class="on">Stock</button><button data-t="report">Reports</button><button data-t="history">History</button><button data-t="team">Team</button>
+</div></nav>
+<div class="wrap" data-sec="stock">
 <p id="scope" style="margin:16px 0 0;font-weight:600"></p>
 <div class="stats" style="margin-top:8px">
   <div class="stat"><span>Tile types</span><b id="sTypes">0</b></div>
@@ -98,7 +103,7 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .empty{padding:40px 20px;text-align:center;color:var(--mute)}
 @media(max-width:760px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding:12px 14px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mute)}.stack td.first{padding-inline-start:0}.stack td.first::before{display:none}.acts{justify-content:flex-start;margin-top:6px}}
 </style>
-<div class="wrap">
+<div class="wrap" data-sec="stock">
   <div class="tools">
     <input type="search" id="q" placeholder="Search name, code, size or location">
     <button class="btn pri own" id="addBtn">+ Add tile</button>
@@ -118,7 +123,12 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 </div>
 
 <style>
-.hist{margin:28px auto 48px}
+.hist{margin:20px auto 48px}
+[data-sec][hidden]{display:none!important}
+.tabs{position:sticky;top:0;z-index:8;background:var(--bg);border-bottom:1px solid var(--line);margin-top:14px}
+.tabsin{max-width:1240px;margin:0 auto;padding:8px max(4vw,14px);display:flex;gap:6px;overflow-x:auto}
+.tabs button{flex:1 0 auto;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-weight:600;font-size:15px;cursor:pointer}
+.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .hist h2{font-size:22px;margin:0 0 6px}
 .sel{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
 .pp{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;font-size:15px}
@@ -132,7 +142,7 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .mv small{grid-column:2/4;color:var(--mute)}
 .mv .q{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 </style>
-<div class="wrap hist own" id="repWrap">
+<div class="wrap hist own" id="repWrap" data-sec="report" hidden>
   <h2>Stock out report</h2>
   <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Only admins see this. Who took what, how many m², and when.</p>
   <div class="tools"><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
@@ -140,13 +150,13 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
   <div id="rpPeople"></div>
   <div id="moves" class="ledger" style="padding:4px 0"></div>
 </div>
-<div class="wrap hist own" id="teamWrap">
+<div class="wrap hist own" id="teamWrap" data-sec="team" hidden>
   <h2>Team</h2>
   <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Give each person their own login. Staff can only take stock out; admins can do everything and get notifications.</p>
   <div class="tools"><button class="btn pri" id="addPerson">+ Add person</button></div>
   <div id="team" class="ledger" style="padding:4px 0"></div>
 </div>
-<div class="wrap hist own" id="histWrap">
+<div class="wrap hist own" id="histWrap" data-sec="history" hidden>
   <h2>History</h2>
   <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Every stock move and tile change, newest first. Admins can undo any of them.</p>
   <div id="hist"></div>
@@ -223,6 +233,6 @@ body.hascart{padding-bottom:84px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
