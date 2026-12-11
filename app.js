@@ -408,15 +408,17 @@ async function setupPush(){
   if(!CFG.vapidPublic){txt.textContent='Notifications are not set up yet (missing key in config.js).';return}
   const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
   if(Notification.permission==='denied'){txt.textContent='Notifications are blocked for this site. Allow them in your browser or phone settings.';return}
-  if(sub&&Notification.permission==='granted'){await saveSub(sub);txt.textContent='Notifications are on for this device.';btn.textContent='Send a test';btn.hidden=false;
-    btn.onclick=async()=>{btn.disabled=true;const r=await sb.functions.invoke('notify',{body:{test:true}});btn.disabled=false;btn.textContent=r.error?'Test failed':'Test sent';setTimeout(()=>btn.textContent='Send a test',3000)};return}
+  if(sub&&Notification.permission==='granted'){try{await saveSub(sub)}catch(e){txt.textContent='Could not save this device for notifications: '+errMsg(e);return}txt.textContent='Notifications are on for this device.';btn.textContent='Send a test';btn.hidden=false;
+    btn.onclick=async()=>{btn.disabled=true;btn.textContent='Sending…';const r=await sb.functions.invoke('notify',{body:{test:true}});btn.disabled=false;const n=r.data&&r.data.sent;
+      if(r.error||!n){let m=r.error?r.error.message:'no device received it';try{m=(await r.error.context.json()).error||m}catch(x){}txt.textContent='Test failed: '+m}
+      else txt.textContent=`Test sent to ${n} device${n>1?'s':''}. Close the app to see it arrive.`;btn.textContent='Send a test'};return}
   txt.textContent='Get a notification on this device every time stock goes out, even when the app is closed.';btn.textContent='Turn on notifications';btn.hidden=false;
   btn.onclick=async()=>{btn.disabled=true;try{const perm=await Notification.requestPermission();
       if(perm!=='granted'){txt.textContent='Notifications were not allowed.';btn.disabled=false;return}
       sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(CFG.vapidPublic)});await saveSub(sub);btn.disabled=false;setupPush()}
     catch(e){btn.disabled=false;txt.textContent='Could not turn on notifications: '+errMsg(e)}};
 }
-async function saveSub(sub){const j=sub.toJSON();await sb.from('push_subs').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth})}
+async function saveSub(sub){const j=sub.toJSON();const {error}=await sb.from('push_subs').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth});if(error)throw error}
 
 // in-app pop-up when the app is open
 function toastOrder(o){
