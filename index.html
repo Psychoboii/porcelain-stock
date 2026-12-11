@@ -129,6 +129,12 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 <style>
 .hist{margin:20px auto 48px}
 [data-sec][hidden]{display:none!important}
+.okind{border:1px solid var(--line);border-radius:12px;padding:8px 12px 10px;margin:0;display:grid;gap:6px}.okind legend{font-weight:600;padding:0 4px}
+.ko{display:flex!important;flex-direction:row!important;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.ko input{width:20px;height:20px;margin-top:2px;flex:none}.ko small{display:block;color:var(--mute);font-weight:400}.ko:has(input:checked){border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent)}
+.kx2{display:grid;gap:8px}.kx2[hidden]{display:none}
+.kline{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 16px 8px}.kact{display:flex;gap:6px}
+.kb{display:inline-block;font-size:13px;font-weight:600;padding:4px 10px;border-radius:8px;background:var(--grout)}.kr{background:color-mix(in srgb,var(--acc) 15%,transparent);color:var(--acc)}.kv{background:color-mix(in srgb,#c27c0e 18%,transparent);color:light-dark(#8a5a00,#f0b45a)}.kp{background:var(--grout)}.kd{background:color-mix(in srgb,var(--in) 15%,transparent);color:var(--in)}.kx{background:color-mix(in srgb,var(--out) 15%,transparent);color:var(--out)}
+.ordi.gone{opacity:.55;text-decoration:line-through}
 .prl{display:block;color:var(--in)!important;font-size:12px;font-weight:600;margin-top:1px}
 .stat.val b{color:var(--in)}.stat small{display:block;color:var(--mute);font-size:12px;margin-top:2px}
 .pv{display:block;font-weight:600;color:var(--in);font-size:12px}.ov{display:block;color:var(--in);font-size:14px}
@@ -159,7 +165,7 @@ body.plain .mgr{display:none!important}
 <div class="wrap hist" id="repWrap" data-sec="report" hidden>
   <h2 id="repH">Stock out report</h2>
   <p id="repP" style="color:var(--mute);margin:0 0 12px;font-size:14px">Who took what, how many m², and when.</p>
-  <div class="tools"><select id="rpt" class="sel own"><option value="">All teams</option></select><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
+  <div class="tools"><select id="rpt" class="sel own"><option value="">All teams</option></select><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><select id="rps" class="sel" aria-label="Status"><option value="">All orders</option><option value="reserved">🔒 Reserved now</option><option value="delivery">🚚 Deliveries waiting</option><option value="pickup">🏬 Collect from storage</option><option value="done">✓ Delivered / collected</option><option value="expired">⏰ Expired (back in stock)</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
   <div class="stats" id="rpSum"></div>
   <div id="rpPeople"></div>
   <div id="moves" class="ledger" style="padding:4px 0"></div>
@@ -251,6 +257,6 @@ body.hascart{padding-bottom:84px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
