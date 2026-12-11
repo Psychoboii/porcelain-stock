@@ -1,0 +1,481 @@
+/* Porcelain stock — app logic (Supabase backend) */
+{
+const CFG=window.PORCELAIN_CONFIG||{};
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{const n=parseFloat(String(v??'').replace(/,/g,''));return isFinite(n)?n:0};
+const f2=n=>(Math.round(n*100)/100).toLocaleString('en',{maximumFractionDigits:2});
+const clean=s=>String(s??'').replace(/\s+/g,' ').trim();
+const when=t=>new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const COLORS=['#d9d4cc','#b9b3aa','#8e8a85','#e9e6df','#c7b299','#6e6a66','#a8b4b8','#efe9e0'];
+const DOMAIN='porcelain.example.com';
+
+let sb=null,me=null,isAdmin=false,myName='';
+let products=[],orders=[],movesH=[],logs=[],qtxt='',grp='',pics={};
+let cart=[];try{cart=JSON.parse(lsGet('porcelain-cart')||'[]')}catch(e){cart=[]}
+
+const sqmBox=p=>p.sqmBox>0?p.sqmBox:(num(p.len)*num(p.wid)/10000)*num(p.pcs);
+const stock=p=>num(p.boxes);
+const stockSqm=p=>sqmBox(p)*stock(p);
+const nrm=v=>String(v??'').replace(/\s+/g,' ').trim();
+const picEnt=p=>(pics.map||{})[(nrm(p.group)+'|'+nrm(p.name)).toLowerCase()];
+const picOf=p=>{const e=picEnt(p);return e?e[0]:null};
+const code=o=>String(o||'').toUpperCase();
+const fromDb=r=>({id:r.id,name:r.name,group:r.grp||'',code:r.code||'',loc:r.loc||'',len:num(r.len),wid:num(r.wid),pcs:num(r.pcs),sqmBox:num(r.sqm_box),boxes:num(r.boxes),min:num(r.min_boxes),color:r.color||'#d9d4cc'});
+const toDb=p=>({id:p.id,name:p.name,grp:p.group||'',code:p.code||'',loc:p.loc||'',len:num(p.len),wid:num(p.wid),pcs:num(p.pcs),sqm_box:num(p.sqmBox),boxes:Math.max(0,Math.round(num(p.boxes))),min_boxes:Math.round(num(p.min)),color:p.color||'#d9d4cc'});
+const pieces=it=>{const p=num(it.pcs);if(p>0)return Math.round(num(it.boxes)*p);const a=num(it.len)*num(it.wid)/1e4;return a>0?Math.round(num(it.sqm)/a):null};
+const itemCalc=(it,p)=>{const per=sqmBox(p),v=num(it.q);const boxes=v>0?(it.unit==='boxes'?Math.ceil(v-1e-9):(per>0?Math.ceil(v/per-1e-9):0)):0;return{boxes,sqm:Math.round(boxes*per*1000)/1000,per}};
+function note(t){const n=$('#note');n.textContent=t;n.style.display=t?'block':'none'}
+const errMsg=e=>String(e&&(e.message||e.error_description||e.error)||e||'Something went wrong').replace(/^.*?ERROR:\s*/,'');
+
+// ---------- start ----------
+fetch('map.json').then(r=>r.ok?r.json():{}).then(m=>{pics=(m&&m.map)?m:{};render()}).catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!CFG.url||!CFG.anonKey||/PASTE/.test(CFG.url+CFG.anonKey)){
+  $('#login').hidden=false;$('#lf').innerHTML='<h1>Almost there</h1><p>This copy of the app is not connected to its database yet. Put the Supabase address and key in config.js, then upload again.</p>';
+}else{
+  sb=window.supabase.createClient(CFG.url,CFG.anonKey,{auth:{persistSession:true,autoRefreshToken:true}});
+  sb.auth.getSession().then(({data})=>data.session?boot(data.session):showLogin());
+  sb.auth.onAuthStateChange((ev,session)=>{if(ev==='SIGNED_OUT')showLogin()});
+}
+function showLogin(){$('#login').hidden=false;setTimeout(()=>$('#lf [name=u]')?.focus(),50)}
+$('#lf').addEventListener('submit',async e=>{e.preventDefault();if(!sb)return;
+  const f=e.target,u=clean(f.u.value).toLowerCase(),btn=f.querySelector('.btn');
+  const email=u.includes('@')?u:`${u}@${DOMAIN}`;btn.disabled=true;$('#le').textContent='';
+  const {data,error}=await sb.auth.signInWithPassword({email,password:f.p.value});
+  btn.disabled=false;if(error){$('#le').textContent=/invalid/i.test(error.message)?'Wrong username or password.':error.message;return}
+  f.p.value='';boot(data.session)});
+$('#logout').addEventListener('click',async()=>{await sb.auth.signOut();location.reload()});
+
+async function boot(session){
+  $('#login').hidden=true;
+  const {data:prof}=await sb.from('profiles').select('*').eq('id',session.user.id).single();
+  me={id:session.user.id,...(prof||{})};isAdmin=me.role==='admin';myName=me.full_name||me.username||'';
+  document.body.classList.toggle('staff',!isAdmin);
+  $('#who').textContent=`${myName||session.user.email} · ${isAdmin?'Admin':'Staff'}`;
+  await loadProducts();
+  sb.channel('stock').on('postgres_changes',{event:'*',schema:'public',table:'products'},p=>{
+    if(p.eventType==='DELETE'){products=products.filter(x=>x.id!==p.old.id)}
+    else{const r=fromDb(p.new),i=products.findIndex(x=>x.id===r.id);i<0?products.push(r):products[i]=r}
+    render();
+  }).subscribe();
+  if(isAdmin){
+    await Promise.all([loadReport(),loadHistory()]);
+    sb.channel('orders').on('postgres_changes',{event:'INSERT',schema:'public',table:'orders'},async p=>{
+      await loadReport();await loadHistory();const o=orders.find(x=>x.id===p.new.id);if(o&&o.user_id!==me.id)toastOrder(o);
+    }).subscribe();
+    setupPush();loadTeam();
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){loadProducts();loadReport();loadHistory()}});
+  }else{
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadProducts()});
+  }
+  if(location.hash==='#report'&&isAdmin)setTimeout(()=>$('#repWrap').scrollIntoView(),300);
+}
+async function loadProducts(){
+  const all=[];for(let from=0;;from+=1000){const {data,error}=await sb.from('products').select('*').range(from,from+999);if(error){note('Could not load stock: '+error.message);break}all.push(...data);if(data.length<1000)break}
+  products=all.map(fromDb);note('');render();
+}
+
+// ---------- tile list ----------
+function swatch(p){const k=picOf(p),e=picEnt(p);
+  if(k&&/^k\d+$/.test(k)&&e){const i=+e[1]||0,c=pics.cols||20,r=pics.rows||16;
+    return `<button class="ph" data-pic="${esc(p.id)}" aria-label="Show picture of ${esc(p.name)}" style="background-size:${c*56}px ${r*56}px;background-position:-${(i%c)*56}px -${Math.floor(i/c)*56}px"></button>`}
+  const L=num(p.len)||60,W=num(p.wid)||60,m=Math.max(L,W),w=Math.round(40*W/m),h=Math.round(40*L/m);
+  return `<span class="sw"><i style="width:${w}px;height:${h}px;background:${esc(p.color||'#d9d4cc')}"></i></span>`}
+function render(){
+  const all=products.filter(p=>stock(p)>0).sort((a,b)=>String(a.group).localeCompare(String(b.group))||String(a.name).localeCompare(String(b.name)));
+  const groups=[...new Set(all.map(p=>p.group||''))].filter(Boolean);
+  if(grp&&!groups.includes(grp))grp='';
+  $('#chips').innerHTML=groups.length>1?['',...groups].map(g=>`<button class="chip${g===grp?' on':''}" data-g="${esc(g)}">${g?esc(g):'All sheets'}</button>`).join(''):'';
+  const q=qtxt.toLowerCase();
+  const list=all.filter(p=>(!grp||p.group===grp)&&(!q||[p.name,p.code,p.loc,p.group,`${p.len}x${p.wid}`].join(' ').toLowerCase().includes(q)));
+  $('#scope').textContent=grp?'Showing '+grp:'All sheets';
+  $('#rows').innerHTML=list.slice(0,600).map(p=>{const b=stock(p);return `<tr>
+    <td class="first"><div class="tile">${swatch(p)}<div><b>${esc(p.name)}</b><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small></div></div></td>
+    <td data-l="Size (cm)" style="white-space:nowrap">${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid):'—'}</td>
+    <td class="n" data-l="m² / box">${f2(sqmBox(p))}</td>
+    <td class="n ${p.min&&b<=p.min?'low':''}" data-l="Cartons">${f2(b)}</td>
+    <td class="n" data-l="m² in stock"><b>${f2(b*sqmBox(p))}</b></td>
+    <td><div class="acts">${isAdmin?`<button class="btn bin" data-a="in" data-id="${esc(p.id)}">In</button>`:''}<button class="btn bout" data-a="cart" data-id="${esc(p.id)}">${cart.some(c=>c.pid===p.id)?'In order ✓':'Take out'}</button>${isAdmin?`<button class="btn" data-a="edit" data-id="${esc(p.id)}">Edit</button>`:''}</div></td></tr>`}).join('');
+  $('#empty').style.display=list.length?'none':'block';
+  $('#empty').textContent=all.length?'No tiles match your search.':(products.length?'Nothing in stock right now.':'Loading the stock…');
+  const vw=all.filter(p=>!grp||p.group===grp);
+  const zero=products.filter(p=>!(stock(p)>0)&&(!grp||p.group===grp)).length;
+  $('#hid').textContent=zero?`${zero} tile${zero>1?'s':''} with 0 cartons hidden`:'';
+  $('#sTypes').textContent=vw.length;
+  $('#sBoxes').textContent=f2(vw.reduce((s,p)=>s+stock(p),0));
+  $('#sSqm').textContent=f2(vw.reduce((s,p)=>s+stockSqm(p),0));
+  renderCart();
+}
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;render()});
+$('#q').addEventListener('input',e=>{qtxt=e.target.value;render()});
+
+// ---------- dialogs ----------
+const ov=$('#ov'),dlg=$('#dlg');
+const open=html=>{dlg.innerHTML=html;ov.classList.add('on');dlg.querySelector('input,select,button')?.focus()};
+const close=()=>ov.classList.remove('on');
+ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.close!==undefined)close()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+
+$('#rows').addEventListener('click',e=>{const ph=e.target.closest('[data-pic]');
+  if(ph){const p=products.find(x=>x.id===ph.dataset.pic),k=p&&picOf(p);if(!k)return;
+    open(`<h2>${esc(p.name)}</h2><img class="big-pic" src="l-${k}.jpg" alt="${esc(p.name)}"><p style="color:var(--mute);margin:10px 0 0">${esc(p.group||'')} · ${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid)+' cm · ':''}${f2(stock(p))} cartons · ${f2(stockSqm(p))} m²</p><div class="row"><button class="btn" data-close>Close</button></div>`);return}
+  const b=e.target.closest('button[data-a]');if(!b)return;const p=products.find(x=>x.id===b.dataset.id);if(!p)return;
+  if(b.dataset.a==='cart'){addToCart(p);render();return}
+  if(b.dataset.a==='edit')editDialog(p);else if(b.dataset.a==='in')inDialog(p)});
+$('#addBtn').addEventListener('click',()=>editDialog());
+
+// admin: undo log for tile changes
+async function addLog(kind,label,before,created){
+  await sb.from('log').insert({by_name:myName,kind,label,before:before.map(toDb),created});
+}
+function editDialog(p){
+  if(!isAdmin)return;
+  const n=!p;p=p||{id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),group:grp,color:COLORS[products.length%COLORS.length],boxes:0};
+  open(`<h2>${n?'Add tile':'Edit tile'}</h2><form class="f" id="ef">
+   <label>Name<input name="name" required value="${esc(p.name)}" placeholder="e.g. Carrara white matt"></label>
+   <label>Sheet / collection<input name="group" value="${esc(p.group)}"></label>
+   <div class="two"><label>Code<input name="code" value="${esc(p.code)}"></label><label>Location<input name="loc" value="${esc(p.loc)}" placeholder="Shelf A3"></label></div>
+   <div class="two"><label>Length (cm)<input name="len" inputmode="decimal" value="${esc(p.len||'')}"></label><label>Width (cm)<input name="wid" inputmode="decimal" value="${esc(p.wid||'')}"></label><label>Pieces / carton<input name="pcs" inputmode="decimal" value="${esc(p.pcs||'')}"></label></div>
+   <div class="two"><label>m² per carton<input name="sqmBox" inputmode="decimal" value="${p.sqmBox>0?esc(p.sqmBox):''}" placeholder="auto"></label><label>Cartons in stock now<input name="boxes" inputmode="numeric" value="${n?0:esc(stock(p))}"></label><label>Warn below (cartons)<input name="min" inputmode="numeric" value="${esc(p.min||'')}"></label></div>
+   <label>Swatch colour (when there is no picture)<input name="color" type="color" value="${esc(p.color||'#d9d4cc')}"></label>
+   <div class="calc" id="ec"></div><div class="err" id="ee"></div>
+   <div class="row">${n?'':'<button type="button" class="btn bout" id="delB" style="margin-inline-end:auto">Delete</button>'}<button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
+  const fm=$('#ef'),read=()=>{const o={...p};for(const k of['name','group','code','loc','color'])o[k]=clean(fm[k].value);for(const k of['len','wid','pcs','sqmBox','min'])o[k]=num(fm[k].value);o.boxes=Math.max(0,Math.round(num(fm.boxes.value)));return o};
+  const upd=()=>{const o=read();$('#ec').innerHTML=`<span class="big">${f2(sqmBox(o))} m² per carton</span>${f2(sqmBox(o)*o.boxes)} m² in stock`};
+  fm.addEventListener('input',upd);upd();
+  fm.addEventListener('submit',async e=>{e.preventDefault();const o=read();if(!o.name){$('#ee').textContent='Give the tile a name.';return}
+    const was=products.find(x=>x.id===p.id);
+    const {error}=await sb.from('products').upsert(toDb(o));if(error){$('#ee').textContent='Could not save: '+error.message;return}
+    await addLog(n?'add':'edit',(n?'Added ':'Edited ')+o.name,was?[was]:[],n?[o.id]:[]);
+    const i=products.findIndex(x=>x.id===o.id);i<0?products.push(o):products[i]=o;render();loadHistory();close()});
+  $('#delB')?.addEventListener('click',async()=>{const b=$('#delB');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete';return}
+    const {error}=await sb.from('products').delete().eq('id',p.id);if(error){$('#ee').textContent=error.message;return}
+    await addLog('delete','Deleted '+p.name,[p],[]);products=products.filter(x=>x.id!==p.id);render();loadHistory();close()});
+}
+function inDialog(p){
+  open(`<h2>Stock in: ${esc(p.name)}</h2><form class="f" id="inf">
+   <label>Cartons received<input name="q" inputmode="numeric" required autocomplete="off"></label>
+   <label>Note (optional)<input name="note" placeholder="Supplier, invoice…"></label>
+   <div class="calc" id="ic"></div><div class="err" id="ie"></div>
+   <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Add to stock</button></div></form>`);
+  const fm=$('#inf'),per=sqmBox(p);
+  const upd=()=>{const n=Math.ceil(num(fm.q.value)-1e-9);$('#ic').innerHTML=`<small style="color:var(--mute)">Whole cartons only · 1 carton = ${f2(per)} m²</small><span class="big">${n>0?n:0} cartons = ${f2(Math.max(0,n)*per)} m²</span>After this: ${f2(stock(p)+Math.max(0,n))} cartons`};
+  fm.addEventListener('input',upd);upd();
+  fm.addEventListener('submit',async e=>{e.preventDefault();const n=Math.ceil(num(fm.q.value)-1e-9);if(!(n>0)){$('#ie').textContent='Enter cartons above zero.';return}
+    const btn=fm.querySelector('.pri');btn.disabled=true;
+    const {error}=await sb.rpc('stock_in',{p_pid:p.id,p_boxes:n,p_note:clean(fm.note.value),p_by:myName});
+    btn.disabled=false;if(error){$('#ie').textContent=errMsg(error);return}
+    await loadProducts();loadHistory();close()});
+}
+
+// ---------- order: several tiles taken out together ----------
+const saveCart=()=>{lsSet('porcelain-cart',JSON.stringify(cart));renderCart()};
+function addToCart(p){if(!cart.some(c=>c.pid===p.id))cart.push({pid:p.id,q:'',unit:'sqm'});saveCart();
+  const b=$('#cartBar');b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}
+function renderCart(){
+  if(products.length)cart=cart.filter(c=>products.some(p=>p.id===c.pid));
+  const bar=$('#cartBar');if(!cart.length){bar.hidden=true;document.body.classList.remove('hascart');return}
+  bar.hidden=false;document.body.classList.add('hascart');
+  let bx=0,sq=0;cart.forEach(c=>{const p=products.find(x=>x.id===c.pid);if(p){const r=itemCalc(c,p);bx+=r.boxes;sq+=r.sqm}});
+  $('#cartT').textContent=`Order: ${cart.length} tile${cart.length>1?'s':''}`+(bx?` · ${bx} cartons · ${f2(sq)} m²`:'');
+}
+$('#cartGo').addEventListener('click',()=>orderDialog());
+$('#cartClr').addEventListener('click',()=>{cart=[];saveCart();render()});
+function orderDialog(){
+  const savedName=lsGet('porcelain-name')||myName||'';
+  const rowsHtml=()=>cart.map((c,i)=>{const p=products.find(x=>x.id===c.pid);if(!p)return'';const r=itemCalc(c,p),have=stock(p);
+    return `<div class="oi"><div class="oih"><b>${esc(p.name)}</b><button type="button" class="x" data-rm="${i}" aria-label="Remove">×</button></div>
+      <div class="oir"><input data-q="${i}" inputmode="decimal" placeholder="${c.unit==='sqm'?'m²':'cartons'}" value="${esc(c.q)}" aria-label="Amount">
+      <select data-u="${i}" aria-label="Unit"><option value="sqm"${c.unit==='sqm'?' selected':''}>m²</option><option value="boxes"${c.unit==='boxes'?' selected':''}>cartons</option></select>
+      <span class="oic" id="oc${i}"></span></div>
+      <small style="color:var(--mute)">${f2(have)} cartons in stock</small></div>`}).join('');
+  open(`<h2>Take out order</h2><form class="f" id="of">
+    <div id="oItems">${rowsHtml()}</div>
+    <p style="margin:0;font-size:14px;color:var(--mute)">Only whole cartons. m² is rounded up to full cartons. To add more tiles, close this and tap Take out on another tile.</p>
+    <label>Your name<input name="by" required autocomplete="name" value="${esc(savedName)}"></label>
+    <div class="two"><label>Customer name<input name="for" required autocomplete="off"></label><label>Customer phone<input name="ph" type="tel" inputmode="tel" required autocomplete="off" placeholder="01x xxxx xxxx"></label></div>
+    <label>Delivery address<input name="addr" required autocomplete="off" placeholder="Street, area, city (or write: pickup)"></label>
+    <label>Note (optional)<input name="note" placeholder="Invoice number, car, driver…"></label>
+    <div class="calc" id="oTot"></div><div class="err" id="oe"></div>
+    <div class="row"><button type="button" class="btn" data-close>Add more tiles</button><button class="btn pri">Take all out</button></div></form>`);
+  const fm=$('#of');
+  const tot=()=>{let bx=0,sq=0;cart.forEach((c,i)=>{const p=products.find(x=>x.id===c.pid);if(!p)return;const r=itemCalc(c,p);bx+=r.boxes;sq+=r.sqm;
+      const el=$('#oc'+i);if(el)el.innerHTML=(r.boxes?`${r.boxes} ctn = ${f2(r.sqm)} m²`:`1 ctn = ${f2(r.per)} m²`)+(r.boxes>stock(p)?' <b class="low">too many</b>':'')});
+    $('#oTot').innerHTML=`<span class="big">${bx} cartons = ${f2(sq)} m²</span>${cart.length} tile${cart.length>1?'s':''} in this order`;saveCart()};
+  fm.addEventListener('input',e=>{const q=e.target.dataset.q;if(q!==undefined&&cart[q]){cart[q].q=e.target.value;tot()}});
+  fm.addEventListener('change',e=>{const u=e.target.dataset.u;if(u!==undefined&&cart[u]){cart[u].unit=e.target.value;e.target.previousElementSibling.placeholder=cart[u].unit==='sqm'?'m²':'cartons';tot()}});
+  fm.addEventListener('click',e=>{const rm=e.target.closest('[data-rm]');if(!rm)return;cart.splice(+rm.dataset.rm,1);saveCart();render();if(!cart.length){close();return}$('#oItems').innerHTML=rowsHtml();tot()});
+  tot();
+  fm.addEventListener('submit',async e=>{e.preventDefault();
+    const by=clean(fm.by.value),fr=clean(fm.for.value),nt=clean(fm.note.value),ph=clean(fm.ph.value),ad=clean(fm.addr.value);
+    if(!by||!fr||!ph||!ad){$('#oe').textContent='Fill in your name, the customer name, phone and address.';return}
+    if(ph.replace(/\D/g,'').length<7){$('#oe').textContent='Check the phone number.';return}
+    const items=[],need={};
+    for(const c of cart){const p=products.find(x=>x.id===c.pid);if(!p)continue;const r=itemCalc(c,p);
+      if(!(r.boxes>0)){$('#oe').textContent='Enter an amount for '+p.name+'.';return}
+      if(c.unit==='sqm'&&!(r.per>0)){$('#oe').textContent=p.name+' has no m² per carton set.';return}
+      need[p.id]=(need[p.id]||0)+r.boxes;if(need[p.id]>stock(p)){$('#oe').textContent='Not enough stock of '+p.name+'.';return}
+      items.push({pid:p.id,boxes:r.boxes})}
+    if(!items.length)return;
+    const btn=fm.querySelector('.pri');btn.disabled=true;btn.textContent='Saving…';
+    const {data,error}=await sb.rpc('take_out',{p_taken_by:by,p_customer:fr,p_phone:ph,p_address:ad,p_note:nt,p_items:items});
+    if(error){btn.disabled=false;btn.textContent='Take all out';$('#oe').textContent=errMsg(error);loadProducts();return}
+    lsSet('porcelain-name',by);cart=[];saveCart();
+    sb.functions.invoke('notify',{body:{order_id:data.id}}).catch(()=>{});
+    await loadProducts();
+    const {data:o}=await sb.from('orders').select('*,order_items(*)').eq('id',data.id).single();
+    const its=(o&&o.order_items)||[],sq=its.reduce((s,w)=>s+num(w.sqm),0),bx=its.reduce((s,w)=>s+num(w.boxes),0);
+    open(`<h2>Saved</h2><p>Order ${esc(code(data.code))}: ${its.length} tile${its.length>1?'s':''} · ${bx} cartons = ${f2(sq)} m² taken out for ${esc(fr)}.</p><div class="row"><button class="btn" id="slipNow">Print slip</button><button class="btn pri" data-close>Done</button></div>`);
+    $('#slipNow').addEventListener('click',()=>o&&printSlip(o));
+    if(isAdmin){loadReport();loadHistory()}
+  });
+}
+
+// ---------- stock out report (admins) ----------
+async function loadReport(){
+  if(!isAdmin)return;
+  const per=$('#rp').value;let q=sb.from('orders').select('*,order_items(*)').order('created_at',{ascending:false}).limit(1000);
+  if(per==='today'){const d=new Date();d.setHours(0,0,0,0);q=q.gte('created_at',d.toISOString())}
+  else if(per!=='all')q=q.gte('created_at',new Date(Date.now()-num(per)*864e5).toISOString());
+  const {data,error}=await q;if(error){note('Could not load the report: '+error.message);return}
+  orders=data||[];renderReport();
+}
+// one row per tile line, newest first, undone lines left out
+function reportRows(){
+  const who=$('#rpp').value,rows=[];
+  orders.forEach(o=>{if(who&&clean(o.taken_by).toLowerCase()!==who)return;
+    (o.order_items||[]).forEach(i=>{if(!i.undone)rows.push({...i,t:o.created_at,order:o.id,ocode:o.code,by:o.taken_by,for:o.customer,phone:o.phone,addr:o.address,note:o.note,uid:o.user_id})})});
+  return rows;
+}
+function orderGroups(){const who=$('#rpp').value;
+  return orders.filter(o=>!who||clean(o.taken_by).toLowerCase()===who).map(o=>({...o,items:(o.order_items||[]).filter(i=>!i.undone)})).filter(o=>o.items.length)}
+function renderReport(){
+  if(!isAdmin)return;
+  const names=[...new Set(orders.map(o=>clean(o.taken_by).toLowerCase()).filter(Boolean))].sort(),cur=$('#rpp').value;
+  $('#rpp').innerHTML='<option value="">Everyone</option>'+names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('');
+  const rows=reportRows(),sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0),gs=orderGroups();
+  $('#rpSum').innerHTML=`<div class="stat"><span>m² taken out</span><b>${f2(sq)}</b></div><div class="stat"><span>Cartons</span><b>${f2(bx)}</b></div><div class="stat"><span>Orders</span><b>${gs.length}</b></div>`;
+  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=(byP[k]||0)+num(w.sqm)});
+  const mx=Math.max(1,...Object.values(byP));
+  $('#rpPeople').innerHTML=Object.entries(byP).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="pp"><span>${esc(n)}</span><i><s style="width:${Math.max(2,v/mx*100)}%"></s></i><b>${f2(v)} m²</b></div>`).join('');
+  $('#moves').innerHTML=gs.length?gs.slice(0,300).map((o,gix)=>{const s=o.items.reduce((a,w)=>a+num(w.sqm),0),b=o.items.reduce((a,w)=>a+num(w.boxes),0);
+    return `<div class="ord"><div class="ordh"><div><b>${esc(o.taken_by)||'No name'}</b> → ${esc(o.customer)||'—'}${o.phone||o.address?`<br><small class="cust">${o.phone?'☎ '+esc(o.phone):''}${o.phone&&o.address?' · ':''}${esc(o.address||'')}</small>`:''}<br><small>${esc(when(o.created_at))} · order ${esc(code(o.code))}${o.note?' · '+esc(o.note):''}</small></div>
+      <div class="ordt"><b>${b} ctn · ${f2(s)} m²</b><button class="btn sm" data-slip="${gix}">Print</button></div></div>
+      ${o.items.map(w=>{const pc=pieces(w);return `<div class="ordi"><span>${esc(w.tile)}</span><span class="q">${f2(num(w.boxes))} ctn${pc!=null?` · ${pc} tiles`:''} · <b>${f2(num(w.sqm))} m²</b></span></div>`}).join('')}</div>`}).join(''):'<p style="color:var(--mute);padding:12px 16px">No stock taken out in this period.</p>';
+  window.__groups=gs;
+  // catch-up box: orders by others since you last looked
+  const seen=+(lsGet('porcelain-seen')||0),fresh=orders.filter(o=>+new Date(o.created_at)>seen&&o.user_id!==me.id);
+  if(fresh.length&&seen){$('#alert').hidden=false;const l=fresh[0];
+    $('#alT').textContent=`${fresh.length} new order${fresh.length>1?'s':''}. Latest: ${l.taken_by} for ${l.customer}, ${when(l.created_at)}.`;document.title=`(${fresh.length}) Porcelain stock`}
+  else{$('#alert').hidden=true;document.title='Porcelain stock';if(!seen)lsSet('porcelain-seen',String(Date.now()))}
+}
+$('#rp').addEventListener('change',loadReport);$('#rpp').addEventListener('change',renderReport);
+$('#moves').addEventListener('click',e=>{const b=e.target.closest('[data-slip]');if(!b)return;const o=(window.__groups||[])[+b.dataset.slip];if(o)printSlip({...o,order_items:o.items})});
+$('#alOk').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));renderReport()});
+$('#alGo').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));$('#rp').value='today';loadReport();$('#repWrap').scrollIntoView({behavior:'smooth'})});
+$('#rpCopy').addEventListener('click',async()=>{const rows=reportRows();
+  const t=[['When','Order','Sheet','Tile','m2','Cartons','Tiles','Taken by','Customer','Phone','Address','Note'],...rows.map(w=>[new Date(w.t).toLocaleString('en-GB'),code(w.ocode),w.grp,w.tile,f2(num(w.sqm)),w.boxes,pieces(w)??'',w.by,w.for,w.phone||'',w.addr||'',w.note||''])].map(r=>r.join('\t')).join('\n');
+  const b=$('#rpCopy');try{await navigator.clipboard.writeText(t);b.textContent='Copied, paste into Excel'}catch(e){b.textContent='Copy not allowed here'}setTimeout(()=>b.textContent='Copy report',2500)});
+$('#rpPrint').hidden=false;
+$('#rpPrint').addEventListener('click',()=>{
+  const rows=reportRows(),perTxt=$('#rp').selectedOptions[0].textContent,whoTxt=$('#rpp').selectedOptions[0].textContent;
+  const sq=rows.reduce((s,w)=>s+num(w.sqm),0),bx=rows.reduce((s,w)=>s+num(w.boxes),0);
+  const byP={};rows.forEach(w=>{const k=clean(w.by)||'No name';byP[k]=byP[k]||{s:0,b:0,n:new Set()};byP[k].s+=num(w.sqm);byP[k].b+=num(w.boxes);byP[k].n.add(w.order)});
+  printHtml('Stock out report',`<h1>Stock out report</h1><p class="sub">${esc(perTxt)} · ${esc(whoTxt)} · printed ${esc(new Date().toLocaleString('en-GB'))}</p>
+<div class="sum"><div>m² taken out<b>${f2(sq)}</b></div><div>Cartons<b>${f2(bx)}</b></div><div>Orders<b>${new Set(rows.map(r=>r.order)).size}</b></div></div>
+<h2>By person</h2><table><thead><tr><th>Taken by</th><th class="n">Orders</th><th class="n">Cartons</th><th class="n">m²</th></tr></thead><tbody>
+${Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<tr><td>${esc(n)}</td><td class="n">${v.n.size}</td><td class="n">${f2(v.b)}</td><td class="n">${f2(v.s)}</td></tr>`).join('')}</tbody></table>
+<h2>Every stock out</h2><table><thead><tr><th>When</th><th>Order</th><th>Tile</th><th class="n">Cartons</th><th class="n">Tiles</th><th class="n">m²</th><th>Taken by</th><th>Customer</th></tr></thead><tbody>
+${rows.map(w=>`<tr><td style="white-space:nowrap">${esc(new Date(w.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(code(w.ocode))}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pieces(w)??'—'}</td><td class="n">${f2(num(w.sqm))}</td><td>${esc(w.by)}</td><td>${esc(w.for)}${w.phone?'<br>'+esc(w.phone):''}${w.addr?'<br>'+esc(w.addr):''}</td></tr>`).join('')||'<tr><td colspan="8">No stock taken out in this period.</td></tr>'}
+</tbody></table>`)});
+
+// ---------- printing ----------
+const printCss=`body{font:13px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-size:22px;margin:0 0 2px}.sub{margin:0 0 14px;color:#444}h2{font-size:15px;margin:18px 0 6px}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:12px 0 16px}.meta b{color:#555;font-weight:normal}
+.sum{display:flex;gap:12px;margin:0 0 16px}.sum div{border:1px solid #bbb;border-radius:6px;padding:8px 12px}.sum b{display:block;font-size:18px}
+table{width:100%;border-collapse:collapse;margin:0 0 18px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:start;vertical-align:top}th{background:#eee}td.n,th.n{text-align:right;white-space:nowrap}tfoot td{font-weight:bold}small{color:#666}
+.sig{display:flex;gap:40px;margin-top:40px}.sig div{flex:1;border-top:1px solid #333;padding-top:6px}.pbtn{margin:0 0 14px;padding:8px 14px;font-size:14px}
+@media print{.pbtn{display:none}body{margin:10mm}tr{break-inside:avoid}}`;
+function printHtml(title,body){
+  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${printCss}</style></head><body><button class="pbtn" onclick="window.print()">Print</button><button class="pbtn" onclick="window.close()">Close</button>${body}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300))<\/script></body></html>`;
+  const w=window.open('','_blank');
+  if(w){w.document.open();w.document.write(html);w.document.close();return}
+  const f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';document.body.appendChild(f);
+  f.srcdoc=html.replace(/<script>.*?<\/script>/,'');f.onload=()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(()=>f.remove(),60000)};
+}
+function printSlip(o){
+  const ws=o.order_items||[],bx=ws.reduce((s,w)=>s+num(w.boxes),0),sq=ws.reduce((s,w)=>s+num(w.sqm),0),pc=ws.map(pieces),pcT=pc.every(x=>x!=null)?pc.reduce((a,b)=>a+b,0):null;
+  printHtml('Stock out slip '+code(o.code),`<h1>Stock out slip</h1><div class="sub">Order ${esc(code(o.code))}</div>
+  <div class="meta"><b>Date</b><span>${esc(new Date(o.created_at).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</span><b>Taken by</b><span>${esc(o.taken_by)}</span><b>Customer</b><span>${esc(o.customer)}</span>${o.phone?`<b>Phone</b><span>${esc(o.phone)}</span>`:''}${o.address?`<b>Address</b><span>${esc(o.address)}</span>`:''}${o.note?`<b>Note</b><span>${esc(o.note)}</span>`:''}</div>
+  <table><thead><tr><th>#</th><th>Tile</th><th>Size (cm)</th><th class="n">Cartons</th><th class="n">Tiles (pieces)</th><th class="n">m²</th></tr></thead><tbody>
+  ${ws.map((w,i)=>`<tr><td>${i+1}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td>${num(w.len)&&num(w.wid)?esc(num(w.len))+' × '+esc(num(w.wid)):''}</td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pc[i]==null?'—':pc[i]}</td><td class="n">${f2(num(w.sqm))}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td colspan="3">Total</td><td class="n">${f2(bx)}</td><td class="n">${pcT==null?'—':pcT}</td><td class="n">${f2(sq)}</td></tr></tfoot></table>
+  <div class="sig"><div>Received by</div><div>Store keeper</div></div>`);
+}
+
+// ---------- history + undo (admins) ----------
+async function loadHistory(){
+  if(!isAdmin)return;
+  const [m,l]=await Promise.all([sb.from('moves').select('*').order('created_at',{ascending:false}).limit(150),sb.from('log').select('id,created_at,by_name,kind,label,undone').order('created_at',{ascending:false}).limit(80)]);
+  movesH=m.data||[];logs=l.data||[];renderHistory();
+}
+function renderHistory(){
+  const items=[...movesH.map(m=>({t:+new Date(m.created_at),k:'m',id:m.id,undone:m.undone,tag:m.type==='in'?'IN':'OUT',
+      label:`${m.type==='in'?'Added':'Took out'} ${m.boxes} carton${m.boxes===1?'':'s'} (${f2(num(m.sqm))} m²) of ${m.tile}`,by:m.by_name})),
+    ...logs.map(e=>({t:+new Date(e.created_at),k:'l',id:e.id,undone:e.undone,tag:{add:'NEW',edit:'EDIT',delete:'DEL',import:'IMPORT'}[e.kind]||'EDIT',label:e.label,by:e.by_name}))]
+    .sort((a,b)=>b.t-a.t).slice(0,120);
+  $('#hist').innerHTML=items.length?items.map(i=>`<div class="mv${i.undone?' und':''}"><span class="tag">${esc(i.tag)}</span><span>${esc(i.label)}${i.undone?' <em>(undone)</em>':''}</span>
+    <span class="q">${i.k==='m'?(i.undone?`<button class="btn sm" data-redo="${esc(i.id)}">Restore</button>`:`<button class="btn sm" data-undo-m="${esc(i.id)}">Undo</button>`):(i.undone?'':`<button class="btn sm" data-undo-l="${esc(i.id)}">Undo</button>`)}</span>
+    <small>${esc(when(i.t))}${i.by?' · by '+esc(i.by):''}</small></div>`).join(''):'<p style="color:var(--mute)">Nothing yet.</p>';
+}
+$('#hist').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b||!isAdmin)return;
+  if(!b.dataset.sure){b.dataset.sure=1;const t=b.textContent;b.textContent='Tap again';setTimeout(()=>{if(b.isConnected&&!b.disabled){delete b.dataset.sure;b.textContent=t}},4000);return}
+  b.disabled=true;b.textContent='Working…';
+  const r=b.dataset.undoL?await sb.rpc('undo_log',{p_id:b.dataset.undoL}):await sb.rpc('undo_move',{p_move:b.dataset.undoM||b.dataset.redo,p_undo:!!b.dataset.undoM});
+  if(r.error){b.disabled=false;b.textContent=errMsg(r.error);return}
+  await Promise.all([loadProducts(),loadHistory(),loadReport()]);
+});
+
+// ---------- team (admins) ----------
+async function team(body){const {data,error}=await sb.functions.invoke('team',{body});if(error){let m=error.message;try{m=(await error.context.json()).error||m}catch(x){}throw new Error(m)}if(data&&data.error)throw new Error(data.error);return data}
+async function loadTeam(){
+  try{const d=await team({action:'list'});
+    $('#team').innerHTML=(d.people||[]).map(p=>`<div class="prow"><div><b>${esc(p.full_name||p.username)}</b><span class="role${p.role==='admin'?' a':''}">${p.role==='admin'?'Admin':'Staff'}</span><br><small>Username: ${esc(p.username)}${p.id===d.me?' · you':''}</small></div>
+      <div class="acts">${p.id===d.me?'':`<button class="btn sm" data-tp="${esc(p.id)}">New password</button><button class="btn sm" data-tr="${esc(p.id)}" data-role="${p.role==='admin'?'staff':'admin'}">Make ${p.role==='admin'?'staff':'admin'}</button><button class="btn sm bout" data-td="${esc(p.id)}">Remove</button>`}</div></div>`).join('')}
+  catch(e){$('#team').innerHTML=`<p style="color:var(--mute);padding:12px 16px">Team list unavailable: ${esc(e.message)}. Check that the "team" function is set up.</p>`}
+}
+$('#teamGo').addEventListener('click',()=>$('#teamWrap').scrollIntoView({behavior:'smooth'}));
+$('#addPerson').addEventListener('click',()=>{
+  open(`<h2>Add person</h2><form class="f" id="pf">
+    <label>Name<input name="full_name" required placeholder="e.g. Karim Hassan"></label>
+    <div class="two"><label>Username (for logging in)<input name="username" required autocapitalize="none" placeholder="karim"></label><label>Password<input name="password" required minlength="6" autocomplete="new-password"></label></div>
+    <label>Role<select name="role"><option value="staff">Staff — can only take stock out</option><option value="admin">Admin — everything, gets notifications</option></select></label>
+    <div class="err" id="pe"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Add</button></div></form>`);
+  $('#pf').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,btn=f.querySelector('.pri');btn.disabled=true;
+    try{await team({action:'create',full_name:clean(f.full_name.value),username:clean(f.username.value).toLowerCase(),password:f.password.value,role:f.role.value});
+      open(`<h2>Added</h2><p>Give them these to log in:</p><div class="calc">Username: <b>${esc(clean(f.username.value).toLowerCase())}</b><br>Password: <b>${esc(f.password.value)}</b></div><div class="row"><button class="btn pri" data-close>Done</button></div>`);loadTeam()}
+    catch(err){btn.disabled=false;$('#pe').textContent=err.message}});
+});
+$('#team').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+  try{
+    if(b.dataset.tp){open(`<h2>New password</h2><form class="f" id="npf"><label>New password<input name="p" required minlength="6" autocomplete="new-password"></label><div class="err" id="npe"></div><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`);
+      $('#npf').addEventListener('submit',async ev=>{ev.preventDefault();try{await team({action:'password',id:b.dataset.tp,password:ev.target.p.value});close()}catch(err){$('#npe').textContent=err.message}});return}
+    if(!b.dataset.sure){b.dataset.sure=1;b.dataset.t=b.textContent;b.textContent='Tap again';setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent=b.dataset.t}},4000);return}
+    b.disabled=true;
+    if(b.dataset.tr)await team({action:'role',id:b.dataset.tr,role:b.dataset.role});
+    if(b.dataset.td)await team({action:'delete',id:b.dataset.td});
+    loadTeam();
+  }catch(err){b.disabled=false;b.textContent=err.message}
+});
+
+// ---------- phone notifications (admins) ----------
+const b64u=s=>{const p='='.repeat((4-s.length%4)%4),r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0))};
+async function setupPush(){
+  const row=$('#notifRow'),txt=$('#notifT'),btn=$('#notifB');row.hidden=false;btn.hidden=true;
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent),standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+    txt.textContent=ios&&!standalone?'For notifications on iPhone: tap Share → Add to Home Screen, then open the app from its icon.':'This browser cannot show notifications. Use Chrome on Android, Safari on iPhone (from the home screen) or Chrome/Edge on a computer.';return}
+  if(!CFG.vapidPublic){txt.textContent='Notifications are not set up yet (missing key in config.js).';return}
+  const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
+  if(Notification.permission==='denied'){txt.textContent='Notifications are blocked for this site. Allow them in your browser or phone settings.';return}
+  if(sub&&Notification.permission==='granted'){await saveSub(sub);txt.textContent='Notifications are on for this device.';btn.textContent='Send a test';btn.hidden=false;
+    btn.onclick=async()=>{btn.disabled=true;const r=await sb.functions.invoke('notify',{body:{test:true}});btn.disabled=false;btn.textContent=r.error?'Test failed':'Test sent';setTimeout(()=>btn.textContent='Send a test',3000)};return}
+  txt.textContent='Get a notification on this device every time stock goes out, even when the app is closed.';btn.textContent='Turn on notifications';btn.hidden=false;
+  btn.onclick=async()=>{btn.disabled=true;try{const perm=await Notification.requestPermission();
+      if(perm!=='granted'){txt.textContent='Notifications were not allowed.';btn.disabled=false;return}
+      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(CFG.vapidPublic)});await saveSub(sub);btn.disabled=false;setupPush()}
+    catch(e){btn.disabled=false;txt.textContent='Could not turn on notifications: '+errMsg(e)}};
+}
+async function saveSub(sub){const j=sub.toJSON();await sb.from('push_subs').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth})}
+
+// in-app pop-up when the app is open
+function toastOrder(o){
+  const its=o.order_items||[],bx=its.reduce((s,w)=>s+num(w.boxes),0),sq=its.reduce((s,w)=>s+num(w.sqm),0);
+  const msg=`${o.taken_by} took out ${bx} carton${bx===1?'':'s'} (${f2(sq)} m²) of ${its.length===1?its[0].tile:its.length+' tiles'} for ${o.customer}`;
+  const el=document.createElement('div');el.className='toast';el.setAttribute('role','alert');
+  el.innerHTML='<b>Stock out</b><span></span><div class="trow"><button class="btn sm" data-k="see">See</button><button class="btn sm" data-k="print">Print slip</button><button class="btn sm" data-k="x">Close</button></div>';
+  el.querySelector('span').textContent=msg;
+  el.addEventListener('click',e=>{const k=e.target.dataset.k;if(k==='see'){$('#repWrap').scrollIntoView({behavior:'smooth'});el.remove()}if(k==='print')printSlip(o);if(k==='x')el.remove()});
+  $('#toasts').prepend(el);setTimeout(()=>el.remove(),30000);
+  try{navigator.vibrate&&navigator.vibrate([120,60,120])}catch(e){}
+}
+
+// ---------- copy stock list ----------
+$('#copyBtn').addEventListener('click',async()=>{
+  const head=['Sheet','Name','Code','Length cm','Width cm','m2/carton','Cartons','m2 in stock','Location'];
+  const lines=[head,...products.filter(p=>stock(p)>0).map(p=>[p.group||'',p.name,p.code,p.len,p.wid,f2(sqmBox(p)),stock(p),f2(stockSqm(p)),p.loc])].map(r=>r.join('\t')).join('\n');
+  const b=$('#copyBtn');try{await navigator.clipboard.writeText(lines);b.textContent='Copied, paste into Excel'}catch(e){b.textContent='Copy not allowed here'}setTimeout(()=>b.textContent='Copy as table',2500)});
+
+// ---------- Excel import (admins) ----------
+const SZ=/^\s*size\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i,NSZ=/(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i,dec=v=>num(String(v).replace(',','.'));
+// Stock-count layout: blocks headed "SIZE 60X120 | C. capacity | cartons | SQM", on any sheet, in any column
+function readBlocks(wb){
+  const out=[],warn=[];
+  for(const sn of wb.SheetNames){
+    const g=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:null,raw:true});
+    for(let r=0;r<g.length;r++){const hr=g[r]||[];for(let c=0;c<hr.length;c++){
+      const v=hr[c],m=typeof v==='string'&&v.match(SZ);if(!m)continue;
+      const col={};for(let k=1;k<=6;k++){const h=clean(hr[c+k]).toLowerCase();if(!h)continue;
+        if(/capacity|\/ ?box|per box/.test(h))col.cap=c+k;else if(/carton|box|qty|كرتون/.test(h))col.box=c+k;else if(/^(sqm|m2|m²|متر)/.test(h))col.sqm=c+k;else if(/price|سعر/.test(h))col.price=c+k;else if(/^pic|pcs|piece/.test(h))col.pcs=c+k}
+      for(let i=r+1;i<g.length;i++){const row=g[i]||[],nm=clean(row[c]);
+        if(SZ.test(nm))break;if(!nm)continue;
+        const ns=nm.match(NSZ),cap=num(row[col.cap]);let boxes=row[col.box];
+        const p={group:clean(sn),name:nm,len:dec(ns?ns[1]:m[1]),wid:dec(ns?ns[2]:m[2]),sqmBox:cap,pcs:num(row[col.pcs])};
+        if(typeof boxes!=='number'||!isFinite(boxes)){const s=num(row[col.sqm]);boxes=cap>0&&s?Math.round(s/cap*100)/100:0;warn.push(`${p.group}: ${nm} has no carton count, set to ${boxes}`)}
+        p.boxes=boxes;if(col.price!==undefined&&num(row[col.price]))p.price=num(row[col.price]);
+        out.push(p)}
+    }}
+  }
+  return{out,warn};
+}
+// Plain layout: one header row with Name / Size / Price / Boxes ... columns
+const FIELDS=[['sqmBox',/capacity|(m2|m²|sqm|متر).*(box|carton|كرتون)|per box.*(m2|sqm)/],['pcs',/pcs|piece|قطع|قطعة/],['code',/code|sku|ref|كود/],['name',/name|item|product|desc|اسم|صنف/],
+ ['size',/size|مقاس/],['len',/^len|length|طول/],['wid',/^wid|width|عرض/],['price',/price|سعر/],['boxes',/box|carton|qty|quant|stock|كرتون|كمية|رصيد/],['sqm',/^(m2|m²|sqm|area|متر)|total.*(m2|sqm)/],['loc',/loc|shelf|place|مكان|مخزن/]];
+function mapHeader(h){const s=String(h).toLowerCase().trim();for(const[k,r]of FIELDS)if(r.test(s))return k;return null}
+function readTable(wb){
+  const out=[];
+  for(const sn of wb.SheetNames){
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{defval:''});if(!rows.length)continue;
+    const map={};Object.keys(rows[0]).forEach(h=>{const k=mapHeader(h);if(k&&!Object.values(map).includes(k))map[h]=k});
+    if(!Object.values(map).some(k=>k==='name'||k==='code'))continue;
+    rows.forEach(r=>{const o={};for(const h in map)o[map[h]]=r[h];
+      if(o.size&&!(o.len&&o.wid)){const m=String(o.size).match(NSZ);if(m){o.len=dec(m[1]);o.wid=dec(m[2])}}
+      const p={group:clean(sn),name:clean(o.name||o.code),code:clean(o.code),loc:clean(o.loc),len:num(o.len),wid:num(o.wid),pcs:num(o.pcs),sqmBox:num(o.sqmBox),boxes:num(o.boxes)};
+      if(num(o.price))p.price=num(o.price);
+      if(!p.boxes&&num(o.sqm)&&sqmBox(p)>0)p.boxes=Math.round(num(o.sqm)/sqmBox(p)*100)/100;
+      if(p.name)out.push(p)})
+  }
+  return out;
+}
+$('#xl').addEventListener('change',async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file||!isAdmin)return;
+  if(!window.XLSX){open('<h2>Import</h2><p>The Excel reader did not load. Check your connection and try again.</p><div class="row"><button class="btn" data-close>Close</button></div>');return}
+  open('<h2>Reading your file…</h2>');
+  try{
+    const wb=XLSX.read(await file.arrayBuffer());
+    let{out,warn}=readBlocks(wb);if(!out.length){out=readTable(wb);warn=[]}
+    if(!out.length)throw new Error('No tiles found. Each block should start with a cell like "SIZE 60X120", or the sheet should have a Name column.');
+    const key=p=>(clean(p.group)+'|'+clean(p.code||p.name)).toLowerCase(),byKey=new Map(products.map(p=>[key(p),p]));
+    let nNew=0,nUpd=0;
+    const list=out.map((it,i)=>{it.boxes=Math.max(0,Math.round(num(it.boxes)));const ex=byKey.get(key(it));
+      if(ex){nUpd++;return{...ex,...it,id:ex.id,color:ex.color}}nNew++;return{...it,id:'p'+Date.now().toString(36)+i.toString(36)+Math.random().toString(36).slice(2,5),color:COLORS[i%COLORS.length]}});
+    const per={};list.forEach(p=>{per[p.group]=per[p.group]||{n:0,s:0};per[p.group].n++;per[p.group].s+=sqmBox(p)*num(p.boxes)});
+    const tot=list.reduce((s,p)=>s+sqmBox(p)*num(p.boxes),0);
+    open(`<h2>Import ${list.length} tiles</h2>
+      <div class="calc"><span class="big">${f2(tot)} m²</span>${Object.keys(per).length} sheets · ${nNew} new, ${nUpd} updated${nUpd?' (carton counts replaced by this file)':''}</div>
+      <div style="max-height:34vh;overflow:auto;margin:10px 0;font-size:14px">${Object.entries(per).map(([g,v])=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(g)}</span><span style="white-space:nowrap">${v.n} tiles · ${f2(v.s)} m²</span></div>`).join('')}</div>
+      ${warn.length?`<p style="font-size:14px" class="low">Check: ${warn.map(esc).join('<br>')}</p>`:''}
+      <div class="err" id="ie"></div>
+      <div class="row"><button class="btn" data-close>Cancel</button><button class="btn pri" id="goImp">Import</button></div>`);
+    $('#goImp').addEventListener('click',async()=>{const b=$('#goImp');b.disabled=true;
+      const ids=new Set(products.map(x=>x.id)),before=products.filter(x=>list.some(y=>y.id===x.id));
+      for(let i=0;i<list.length;i+=200){b.textContent=`Importing ${Math.min(i+200,list.length)}/${list.length}`;
+        const {error}=await sb.from('products').upsert(list.slice(i,i+200).map(toDb));if(error){$('#ie').textContent='Stopped: '+error.message;b.disabled=false;b.textContent='Import';return}}
+      await addLog('import',`Imported ${list.length} tiles from Excel`,before,list.filter(x=>!ids.has(x.id)).map(x=>x.id));
+      grp='';await loadProducts();loadHistory();close()});
+  }catch(err){open(`<h2>Import</h2><p class="err">${esc(err.message)}</p><div class="row"><button class="btn" data-close>Close</button></div>`)}
+});
+}

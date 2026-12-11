@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Porcelain stock</title>
+<meta name="theme-color" content="#1f56c8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stock">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: practical shop tool, calm and exact
+   IDEA: a tile showroom sample board crossed with a warehouse ledger
+   PICTURE: the stock list itself, each tile drawn as a swatch at its true proportions
+   COLOUR/TYPE: porcelain white, slate ink, cobalt glaze accent; Archivo + Inter
+   LAYOUT: totals strip, toolbar, ledger, recent moves */
+:root{color-scheme:light dark;--bg:light-dark(#f3f4f1,#12181b);--panel:light-dark(#ffffff,#1b2327);--ink:light-dark(#18242a,#e8ecec);--mute:light-dark(#5d6b70,#9aa8ad);--line:light-dark(#dde1dd,#2b363b);--acc:light-dark(#1f56c8,#7aa6ff);--in:light-dark(#17794a,#5fd39a);--out:light-dark(#b3361f,#ff8a73);--grout:light-dark(#e6e8e4,#0d1214)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:Archivo,Inter,sans-serif;letter-spacing:-.01em}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,14px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:calc(20px + env(safe-area-inset-top)) 0 8px}
+.ubar{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;color:var(--mute);margin-bottom:10px;flex-wrap:wrap}
+.ubar button{background:none;border:0;color:var(--acc);font-weight:600;cursor:pointer;padding:6px 0;font-size:14px}
+header h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 4px;font-weight:800}
+header p{margin:0;color:var(--mute)}
+.alert{margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--panel);border:2px solid var(--out)}.alert b{display:block;color:var(--out)}.alert[hidden]{display:none!important}
+body.staff .own{display:none!important}
+.note{margin-top:10px;font-size:14px;padding:8px 12px;border-radius:8px;background:var(--grout);display:none}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat span{display:block;font-size:13px;color:var(--mute)}
+.stat b{font-family:Archivo,sans-serif;font-size:clamp(22px,3.4vw,32px);font-weight:700;white-space:nowrap}
+@media(max-width:520px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats .stat:last-child{grid-column:1/-1}}
+</style>
+<div class="wrap">
+<header>
+  <div class="ubar"><span id="who"></span><span><button id="teamGo" class="own">Team</button> · <button id="logout">Log out</button></span></div>
+  <h1>Porcelain stock</h1>
+  <p>Tiles in and out, counted in cartons and square metres.</p>
+  <div class="note" id="note"></div>
+  <div class="nrow own" id="notifRow" hidden><span id="notifT"></span><button class="btn sm" id="notifB" hidden></button></div>
+  <div class="alert own" id="alert" hidden role="status"><b>New stock out</b><span id="alT"></span><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn pri" id="alGo">See report</button><button class="btn" id="alOk">Mark as seen</button></div></div>
+</header>
+<p id="scope" style="margin:16px 0 0;font-weight:600"></p>
+<div class="stats" style="margin-top:8px">
+  <div class="stat"><span>Tile types</span><b id="sTypes">0</b></div>
+  <div class="stat"><span>Boxes in stock</span><b id="sBoxes">0</b></div>
+  <div class="stat"><span>Total m²</span><b id="sSqm">0</b></div>
+</div>
+</div>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.tools input[type=search]{flex:1 1 220px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:13px;color:var(--mute);font-weight:500;background:var(--grout)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile{display:flex;gap:12px;align-items:center}
+.ph{flex:none;width:56px;height:56px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--grout);cursor:zoom-in}
+.ph{background-image:url(sprite.jpg);background-repeat:no-repeat}
+.big-pic{width:100%;max-height:62vh;object-fit:contain;border-radius:12px;background:var(--grout);display:block}
+.sw{flex:none;width:44px;height:44px;display:grid;place-items:center}
+.sw i{display:block;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12),0 2px 4px rgba(0,0,0,.12)}
+.tile b{display:block;font-weight:600}.tile small{color:var(--mute)}
+.low{color:var(--out);font-weight:600}
+.acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.acts .btn{min-height:40px;padding:0 12px;font-size:14px}
+.bin{color:var(--in)}.bout{color:var(--out)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:thin}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:14px;font-weight:500;white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tog{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;margin-inline-end:auto}.tog input{width:22px;height:22px}
+.empty{padding:40px 20px;text-align:center;color:var(--mute)}
+@media(max-width:760px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding:12px 14px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mute)}.stack td.first{padding-inline-start:0}.stack td.first::before{display:none}.acts{justify-content:flex-start;margin-top:6px}}
+</style>
+<div class="wrap">
+  <div class="tools">
+    <input type="search" id="q" placeholder="Search name, code, size or location">
+    <button class="btn pri own" id="addBtn">+ Add tile</button>
+    <label class="btn own" style="display:inline-flex;align-items:center">Import Excel<input type="file" id="xl" accept=".xlsx,.xls,.csv" hidden></label>
+    <button class="btn" id="copyBtn">Copy as table</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="tools"><span class="tog" id="hid" style="color:var(--mute);font-size:14px"></span></div>
+  <div class="ledger">
+    <table class="stack">
+      <thead><tr><th>Tile</th><th>Size (cm)</th><th class="n">m² / box</th><th class="n">Boxes</th><th class="n">m² in stock</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty">Loading your stock…</div>
+  </div>
+</div>
+
+<style>
+.hist{margin:28px auto 48px}
+.hist h2{font-size:22px;margin:0 0 6px}
+.sel{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.pp{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;font-size:15px}
+.pp i{height:10px;background:var(--grout);border-radius:5px;overflow:hidden}.pp s{display:block;height:100%;background:var(--acc);text-decoration:none}
+.mv.und>span:nth-child(2){text-decoration:line-through;color:var(--mute)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px}
+.pp b{white-space:nowrap;font-variant-numeric:tabular-nums}
+#rpPeople{margin:0 0 14px}
+.mv{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.mv .tag{font-weight:700;font-size:13px;padding:2px 8px;border-radius:6px;background:var(--grout);align-self:start}
+.mv small{grid-column:2/4;color:var(--mute)}
+.mv .q{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<div class="wrap hist own" id="repWrap">
+  <h2>Stock out report</h2>
+  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Only admins see this. Who took what, how many m², and when.</p>
+  <div class="tools"><select id="rp" class="sel"><option value="today">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option></select><select id="rpp" class="sel"><option value="">Everyone</option></select><button class="btn" id="rpCopy">Copy report</button><button class="btn pri" id="rpPrint" hidden>Print report</button></div>
+  <div class="stats" id="rpSum"></div>
+  <div id="rpPeople"></div>
+  <div id="moves" class="ledger" style="padding:4px 0"></div>
+</div>
+<div class="wrap hist own" id="teamWrap">
+  <h2>Team</h2>
+  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Give each person their own login. Staff can only take stock out; admins can do everything and get notifications.</p>
+  <div class="tools"><button class="btn pri" id="addPerson">+ Add person</button></div>
+  <div id="team" class="ledger" style="padding:4px 0"></div>
+</div>
+<div class="wrap hist own" id="histWrap">
+  <h2>History</h2>
+  <p style="color:var(--mute);margin:0 0 12px;font-size:14px">Every stock move and tile change, newest first. Admins can undo any of them.</p>
+  <div id="hist"></div>
+</div>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(10,16,18,.5);display:none;align-items:flex-end;justify-content:center;z-index:9;padding:12px}
+.ov.on{display:flex}
+@media(min-width:640px){.ov{align-items:center}}
+.dlg{background:var(--panel);border-radius:18px;width:min(520px,100%);max-height:92vh;overflow:auto;padding:22px}
+.dlg h2{margin:0 0 14px;font-size:22px}
+.f{display:grid;gap:12px}
+.f label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.f input,.f select{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.calc{background:var(--grout);border-radius:12px;padding:12px 14px;font-size:15px}
+.calc .big{font-size:26px;font-weight:700;display:block}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;min-height:44px;border:0;background:transparent;cursor:pointer;font-weight:600}
+.seg button.on{background:var(--acc);color:#fff}
+.err{color:var(--out);font-size:14px;min-height:1em}
+.cartbar{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:8;width:min(720px,calc(100% - 24px));display:flex;gap:8px;align-items:center;background:var(--ink);color:var(--bg);padding:10px 10px 10px 16px;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+.cartbar[hidden]{display:none}.cartbar span{flex:1;font-weight:600;font-size:15px}.cartbar .btn:not(.pri){background:transparent;color:var(--bg);border-color:rgba(255,255,255,.3)}
+.cartbar.pop{animation:pop .3s}@keyframes pop{50%{transform:translateX(-50%) scale(1.04)}}
+body.hascart{padding-bottom:84px}
+.oi{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}.oih{display:flex;justify-content:space-between;gap:8px;align-items:start}
+.x{border:0;background:var(--grout);border-radius:8px;width:36px;height:36px;font-size:20px;cursor:pointer;color:var(--ink);flex:none}
+.oir{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 2px}.oir input{width:110px}.oir select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:0 8px}
+.oic{font-size:14px}
+.nrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:14px;color:var(--mute)}.nrow[hidden]{display:none}
+.toasts{position:fixed;top:12px;right:12px;z-index:10;display:grid;gap:8px;width:min(380px,calc(100% - 24px))}
+.toast{background:var(--panel);border:2px solid var(--out);border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.22);animation:tin .25s ease-out}
+.toast b{display:block;color:var(--out)}.toast span{display:block;margin:2px 0 8px}.trow{display:flex;gap:6px;flex-wrap:wrap}
+@keyframes tin{from{transform:translateY(-10px);opacity:0}}
+.ord{padding:12px 16px;border-bottom:1px solid var(--line)}.ord:last-child{border-bottom:0}
+.ordh{display:flex;justify-content:space-between;gap:12px;align-items:start;margin-bottom:6px}.ordh small{color:var(--mute)}.ordh .cust{color:var(--ink)}
+.ordt{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;text-align:right}.ordt b{white-space:nowrap}
+.ordi{display:flex;justify-content:space-between;gap:12px;padding:3px 0 3px 12px;border-left:3px solid var(--grout);font-size:15px}.ordi .q{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:520px){.ordh{flex-direction:column}.ordt{justify-content:flex-start}.ordi{flex-direction:column;gap:0}}
+</style>
+<div class="toasts" id="toasts" aria-live="assertive"></div>
+<div class="cartbar" id="cartBar" hidden><span id="cartT"></span><button class="btn" id="cartClr">Clear</button><button class="btn pri" id="cartGo">Review and take out</button></div>
+<div class="ov" id="ov"><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
+
+
+<style>
+.login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px}
+.login[hidden]{display:none}
+.lbox{width:min(400px,100%);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px 24px}
+.lbox h1{font-size:30px;margin:0 0 4px;font-weight:800}.lbox p{margin:0 0 18px;color:var(--mute)}
+.lmark{display:grid;grid-template-columns:repeat(2,22px);gap:4px;margin-bottom:16px}.lmark i{height:22px;border-radius:3px;background:var(--acc)}.lmark i:nth-child(2),.lmark i:nth-child(3){background:var(--grout);border:1px solid var(--line)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}.prow:last-child{border-bottom:0}
+.prow small{color:var(--mute)}.prow .acts{flex-wrap:wrap}
+.role{font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--grout);margin-inline-start:6px}.role.a{background:var(--acc);color:#fff}
+</style>
+<div class="login" id="login"><form class="lbox f" id="lf">
+  <div class="lmark"><i></i><i></i><i></i><i></i></div>
+  <h1>Porcelain stock</h1><p>Log in to continue.</p>
+  <label>Username or email<input name="u" autocomplete="username" autocapitalize="none" required></label>
+  <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
+  <div class="err" id="le"></div>
+  <button class="btn pri">Log in</button>
+</form></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
