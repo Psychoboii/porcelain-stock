@@ -14,7 +14,7 @@ const DOMAIN='porcelain.example.com';
 let sb=null,me=null,isAdmin=false,isLead=false,myName='',teams=[],people=[];
 const ROLE_NAME={admin:'Owner admin',lead:'Team admin',staff:'Staff'};
 const teamName=id=>(teams.find(t=>t.id===id)||{}).name||'';
-let prices={},linePrice={};
+let prices={},linePrice={},papers={};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const dUTC=d=>d?new Date(d).toLocaleDateString('en-GB',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short',year:'numeric'}):'';
 const dLoc=d=>d?new Date(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'}):'';
@@ -319,6 +319,7 @@ function orderDialog(){
     <div class="two"><label>Customer name<input name="for" required autocomplete="off"></label><label>Customer phone<input name="ph" type="tel" inputmode="tel" required autocomplete="off" placeholder="01x xxxx xxxx"></label></div>
     ${kindFields()}
     <label>Note (optional)<input name="note" placeholder="Invoice number, car, driver…"></label>
+    <label>Papers to print (optional)<input name="papers" type="file" multiple accept="application/pdf,image/jpeg,image/png"><small style="color:var(--mute)">PDF, JPG or PNG, up to 10 MB each. You can add more later in Reports.</small></label>
     <div class="calc" id="oTot"></div><div class="err" id="oe"></div>
     <div class="row"><button type="button" class="btn" data-close>Add more tiles</button><button class="btn pri">Take all out</button></div></form>`);
   const fm=$('#of');wireKind(fm);
@@ -341,17 +342,21 @@ function orderDialog(){
       need[p.id]=(need[p.id]||0)+r.boxes;if(need[p.id]>stock(p)){$('#oe').textContent='Not enough stock of '+p.name+'.';return}
       items.push({pid:p.id,boxes:r.boxes})}
     if(!items.length)return;
+    const pf=[...fm.papers.files],pbad=paperProblem(pf);if(pbad){$('#oe').textContent=pbad;return}
     const btn=fm.querySelector('.pri');btn.disabled=true;btn.textContent='Saving…';
     const {data,error}=await sb.rpc('take_out',{p_taken_by:by,p_customer:fr,p_phone:ph,p_address:kd.kind==='delivery'?kd.to:'',p_note:nt,p_items:items});
     if(error){btn.disabled=false;btn.textContent='Take all out';$('#oe').textContent=errMsg(error);loadProducts();return}
     lsSet('porcelain-name',by);cart=[];saveCart();
     const {error:ke}=await sb.rpc('set_order',{p_order:data.id,p_kind:kd.kind,p_at:kd.at,p_to:kd.to,p_loc:kd.loc||''});
     sb.functions.invoke('notify',{body:{order_id:data.id}}).catch(()=>{});
+    if(pf.length)btn.textContent='Uploading papers…';
+    const perr=pf.length?await uploadPapers(data.id,pf):[];
     await loadProducts();
     const {data:o}=await sb.from('orders').select('*,order_items(*)').eq('id',data.id).single();
     const its=(o&&o.order_items)||[],sq=its.reduce((s,w)=>s+num(w.sqm),0),bx=its.reduce((s,w)=>s+num(w.boxes),0);
-    open(`<h2>Saved</h2><p>Order ${esc(code(data.code))}: ${its.length} tile${its.length>1?'s':''} · ${bx} cartons = ${f2(sq)} m² taken out for ${esc(fr)}.</p>${o?`<p>${kindBadge(o)}</p>`:''}${ke?`<p class="err">The order is saved, but its type could not be set: ${esc(errMsg(ke))}. Set it in Reports.</p>`:''}<div class="row"><button class="btn" id="slipNow">Print slip</button><button class="btn pri" data-close>Done</button></div>`);
+    open(`<h2>Saved</h2><p>Order ${esc(code(data.code))}: ${its.length} tile${its.length>1?'s':''} · ${bx} cartons = ${f2(sq)} m² taken out for ${esc(fr)}.</p>${o?`<p>${kindBadge(o)}</p>`:''}${ke?`<p class="err">The order is saved, but its type could not be set: ${esc(errMsg(ke))}. Set it in Reports.</p>`:''}${perr.length?`<p class="err">The order is saved, but ${perr.length} paper${perr.length>1?'s were':' was'} not uploaded: ${esc(perr.join('; '))}. Add ${perr.length>1?'them':'it'} again in Reports.</p>`:''}${pf.length>perr.length?`<div class="pap" id="papNow"></div>`:''}<div class="row"><button class="btn" id="slipNow">Print slip</button><button class="btn pri" data-close>Done</button></div>`);
     $('#slipNow').addEventListener('click',()=>o&&printSlip(o));
+    if($('#papNow')){const {data:fl}=await sb.from('order_files').select('*').eq('order_id',data.id);papers[data.id]=fl||[];$('#papNow').innerHTML=papersHtml(data.id,false);$('#papNow').addEventListener('click',paperClick)}
     loadReport();if(isAdmin)loadHistory();
   });
 }
@@ -366,6 +371,9 @@ async function loadReport(){
   orders=data||[];linePrice={};
   if(showPrices()&&orders.length){const ids=orders.map(o=>o.id);
     for(let i=0;i<ids.length;i+=150){const {data:lp}=await sb.from('order_prices').select('item_id,price_sqm,amount').in('order_id',ids.slice(i,i+150));(lp||[]).forEach(r=>linePrice[r.item_id]={p:num(r.price_sqm),a:num(r.amount)})}}
+  papers={};
+  if(orders.length){const ids=orders.map(o=>o.id);
+    for(let i=0;i<ids.length;i+=150){const {data:pp}=await sb.from('order_files').select('*').in('order_id',ids.slice(i,i+150));(pp||[]).forEach(f=>(papers[f.order_id]=papers[f.order_id]||[]).push(f))}}
   renderReport();
 }
 // one row per tile line, newest first, undone lines left out
@@ -399,6 +407,7 @@ function renderReport(){
     return `<div class="ord"><div class="ordh"><div><b>${esc(o.taken_by)||'No name'}</b> → ${esc(o.customer)||'—'}${o.phone||o.address?`<br><small class="cust">${o.phone?'☎ '+esc(o.phone):''}${o.phone&&o.address?' · ':''}${esc(o.address||'')}</small>`:''}<br><small>${esc(when(o.created_at))} · order ${esc(code(o.code))}${isAdmin&&o.team_id&&teamName(o.team_id)?' · '+esc(teamName(o.team_id)):''}${o.note?' · '+esc(o.note):''}</small></div>
       <div class="ordt"><b>${b} ctn · ${f2(s)} m²</b>${SP&&o.state!=='expired'?`<b class="ov">${money(ov)}</b>`:''}<button class="btn sm" data-slip="${gix}">Print</button></div></div>
       <div class="kline">${kindBadge(o)}${o.state==='open'&&canManage(o)?`<span class="kact"><button class="btn sm" data-kch="${gix}">Change</button>${isAdmin?`<button class="btn sm pri" data-kdone="${gix}">${o.kind==='delivery'?'Mark delivered':'Mark collected'}</button>`:''}</span>`:''}${o.state==='open'&&!isAdmin?'<small class="ko">Waiting for the owner to confirm</small>':''}</div>
+      <div class="pap">${papersHtml(o.id,true)}</div>
       ${o.items.map(w=>{const pc=pieces(w),lp=linePrice[w.id];return `<div class="ordi${w.undone?' gone':''}"><span>${esc(w.tile)}</span><span class="q">${f2(num(w.boxes))} ctn${pc!=null?` · ${pc} tiles`:''} · <b>${f2(num(w.sqm))} m²</b>${SP?(lp?`<br><small>${money(lp.p)}/m² = <b>${money(lp.a)}</b></small>`:'<br><small class="low">no price</small>'):''}</span></div>`}).join('')}</div>`}).join(''):'<p style="color:var(--mute);padding:12px 16px">No stock taken out in this period.</p>';
   window.__groups=gs;
   // catch-up box: orders by others since you last looked
@@ -418,6 +427,7 @@ $('#moves').addEventListener('click',async e=>{
   if(kdn){const o=(window.__groups||[])[+kdn.dataset.kdone];if(!o)return;
     if(!kdn.dataset.sure){kdn.dataset.sure=1;kdn.dataset.t=kdn.textContent;kdn.textContent='Tap again to confirm';setTimeout(()=>{if(kdn.isConnected){delete kdn.dataset.sure;kdn.textContent=kdn.dataset.t}},4000);return}
     kdn.disabled=true;const {error}=await sb.rpc('finish_order',{p_order:o.id});if(error){kdn.disabled=false;kdn.textContent=errMsg(error);return}loadReport();return}
+  if(e.target.closest('[data-pap],[data-papx],[data-papadd]')){paperClick(e);return}
   const b=e.target.closest('[data-slip]');if(!b)return;const o=(window.__groups||[])[+b.dataset.slip];if(o)printSlip({...o,order_items:o.items})});
 $('#rps').addEventListener('change',renderReport);
 $('#alOk').addEventListener('click',()=>{lsSet('porcelain-seen',String(Date.now()));renderReport()});
@@ -440,6 +450,47 @@ ${Object.entries(byP).sort((a,b)=>b[1].s-a[1].s).map(([n,v])=>`<tr><td>${esc(n)}
 ${rows.map(w=>`<tr><td style="white-space:nowrap">${esc(new Date(w.t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(code(w.ocode))}</td><td>${esc(w.tile)}<br><small>${esc(w.grp)}</small></td><td class="n">${f2(num(w.boxes))}</td><td class="n">${pieces(w)??'—'}</td><td class="n">${f2(num(w.sqm))}</td>${SP?`<td class="n">${w.lp?money(w.lp.p):'—'}</td><td class="n">${w.lp?money(w.lp.a):'—'}</td>`:''}<td>${esc(w.by)}</td><td>${esc(w.for)}${w.phone?'<br>'+esc(w.phone):''}${w.addr?'<br>'+esc(w.addr):''}${w.o?'<br><small>'+kindBadge(w.o).replace(/<[^>]+>/g,'')+'</small>':''}</td></tr>`).join('')||'<tr><td colspan="10">No stock taken out in this period.</td></tr>'}
 </tbody>${SP?`<tfoot><tr><td colspan="5">Total</td><td class="n">${f2(sq)}</td><td></td><td class="n">${money(val)}</td><td colspan="2"></td></tr></tfoot>`:''}</table>`)});
 
+// ---------- papers (PDF / JPG / PNG attached to an order) ----------
+const PAPER_TYPES={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png'};
+function paperType(f){if(PAPER_TYPES[f.type])return f.type;const e=(f.name.split('.').pop()||'').toLowerCase();return e==='pdf'?'application/pdf':(e==='jpg'||e==='jpeg')?'image/jpeg':e==='png'?'image/png':''}
+function paperProblem(fs){for(const f of fs){if(!paperType(f))return f.name+' is not a PDF, JPG or PNG.';if(f.size>10485760)return f.name+' is bigger than 10 MB.';if(!f.size)return f.name+' is empty.'}return ''}
+async function uploadPapers(orderId,fs){const errs=[];
+  for(const f of fs){const mt=paperType(f),path=orderId+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'.'+PAPER_TYPES[mt];
+    const {error:ue}=await sb.storage.from('papers').upload(path,f,{contentType:mt,upsert:false});
+    if(ue){errs.push(f.name+' ('+errMsg(ue)+')');continue}
+    const {error:ie}=await sb.from('order_files').insert({order_id:orderId,path,name:clean(f.name).slice(0,120)||'paper',mime:mt,size:f.size});
+    if(ie){sb.storage.from('papers').remove([path]);errs.push(f.name+' ('+errMsg(ie)+')')}}
+  return errs}
+const kb=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+function papersHtml(orderId,canAdd){const fs=papers[orderId]||[],o=orders.find(x=>x.id===orderId);
+  return fs.map(f=>`<span class="papi"><span>${f.mime==='application/pdf'?'📄':'🖼️'} ${esc(f.name)} <small>${kb(num(f.size))}${f.by_name?' · '+esc(f.by_name):''}</small></span><button class="btn sm" data-pap="${esc(f.id)}" data-po="${esc(orderId)}">${f.mime==='application/pdf'?'Open & print':'Print'}</button>${isAdmin||f.user_id===me.id?`<button class="btn sm" data-papx="${esc(f.id)}" data-po="${esc(orderId)}" aria-label="Remove paper">×</button>`:''}</span>`).join('')
+    +(canAdd&&o&&canManage(o)?`<button class="btn sm" data-papadd="${esc(orderId)}">📎 Add paper</button>`:'')}
+function refreshPapers(orderId){document.querySelectorAll('.pap').forEach(el=>{if(el.querySelector(`[data-po="${CSS.escape(orderId)}"],[data-papadd="${CSS.escape(orderId)}"]`)||el.id==='papNow')el.innerHTML=papersHtml(orderId,el.id!=='papNow')})}
+async function paperClick(e){
+  const pb=e.target.closest('[data-pap]'),px=e.target.closest('[data-papx]'),pa=e.target.closest('[data-papadd]');
+  if(pa){const oid=pa.dataset.papadd,inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='application/pdf,image/jpeg,image/png';
+    inp.onchange=async()=>{const fs=[...inp.files];if(!fs.length)return;const bad=paperProblem(fs);if(bad){note(bad);return}
+      pa.disabled=true;pa.textContent='Uploading…';const errs=await uploadPapers(oid,fs);
+      const {data:fl}=await sb.from('order_files').select('*').eq('order_id',oid);papers[oid]=fl||[];refreshPapers(oid);
+      if(errs.length)note('Not uploaded: '+errs.join('; '))};
+    inp.click();return}
+  if(px){const f=(papers[px.dataset.po]||[]).find(x=>x.id===px.dataset.papx);if(!f)return;
+    if(!px.dataset.sure){px.dataset.sure=1;px.textContent='Remove?';setTimeout(()=>{if(px.isConnected){delete px.dataset.sure;px.textContent='×'}},4000);return}
+    px.disabled=true;const {error}=await sb.from('order_files').delete().eq('id',f.id);if(error){note('Could not remove: '+errMsg(error));px.disabled=false;return}
+    sb.storage.from('papers').remove([f.path]);papers[px.dataset.po]=(papers[px.dataset.po]||[]).filter(x=>x.id!==f.id);refreshPapers(px.dataset.po);return}
+  if(pb){const f=(papers[pb.dataset.po]||[]).find(x=>x.id===pb.dataset.pap);if(!f)return;
+    if(f.mime==='application/pdf'){const w=window.open('','_blank');
+      const {data,error}=await sb.storage.from('papers').createSignedUrl(f.path,600);
+      if(error||!data){if(w)w.close();note('Could not open the paper: '+errMsg(error||{message:'no link'}));return}
+      if(w)w.location=data.signedUrl;else location.href=data.signedUrl;return}
+    const w=window.open('','_blank');if(w)w.document.write('<p style="font:16px Arial;padding:20px">Loading the paper…</p>');
+    const t=pb.textContent;pb.disabled=true;pb.textContent='Loading…';
+    const {data:bl,error}=await sb.storage.from('papers').download(f.path);pb.disabled=false;pb.textContent=t;
+    if(error||!bl){if(w)w.close();note('Could not open the paper: '+errMsg(error||{message:'empty'}));return}
+    const url=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(bl)});
+    printHtml(f.name,`<img src="${url}" alt="" style="display:block;max-width:100%;max-height:100vh;margin:0 auto">`,w)}
+}
+
 // ---------- printing ----------
 const printCss=`body{font:13px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-size:22px;margin:0 0 2px}.sub{margin:0 0 14px;color:#444}h2{font-size:15px;margin:18px 0 6px}
 .meta{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:12px 0 16px}.meta b{color:#555;font-weight:normal}
@@ -447,9 +498,9 @@ const printCss=`body{font:13px/1.45 Arial,Helvetica,sans-serif;color:#111;margin
 table{width:100%;border-collapse:collapse;margin:0 0 18px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:start;vertical-align:top}th{background:#eee}td.n,th.n{text-align:right;white-space:nowrap}tfoot td{font-weight:bold}small{color:#666}
 .sig{display:flex;gap:40px;margin-top:40px}.sig div{flex:1;border-top:1px solid #333;padding-top:6px}.pbtn{margin:0 0 14px;padding:8px 14px;font-size:14px}
 @media print{.pbtn{display:none}body{margin:10mm}tr{break-inside:avoid}}`;
-function printHtml(title,body){
+function printHtml(title,body,pre){
   const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${printCss}</style></head><body><button class="pbtn" onclick="window.print()">Print</button><button class="pbtn" onclick="window.close()">Close</button>${body}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300))<\/script></body></html>`;
-  const w=window.open('','_blank');
+  const w=pre||window.open('','_blank');
   if(w){w.document.open();w.document.write(html);w.document.close();return}
   const f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';document.body.appendChild(f);
   f.srcdoc=html.replace(/<script>.*?<\/script>/,'');f.onload=()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){}setTimeout(()=>f.remove(),60000)};
