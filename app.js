@@ -55,7 +55,7 @@ function readKind(fm){const k=(fm.querySelector('[name=kind]:checked')||{}).valu
   return {kind:'reserved',at:null,to:''}}
 const showPrices=()=>isAdmin||isLead;
 const money=x=>Number(x||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' EGP';
-async function loadPrices(){if(!showPrices())return;const {data}=await sb.from('prices').select('product_id,price_sqm');prices={};(data||[]).forEach(r=>prices[r.product_id]=num(r.price_sqm))}
+async function loadPrices(){if(!isAdmin)return;const {data}=await sb.from('prices').select('product_id,price_sqm');prices={};(data||[]).forEach(r=>prices[r.product_id]=num(r.price_sqm))}
 let products=[],orders=[],movesH=[],logs=[],qtxt='',grp='',pics={};
 let cart=[];try{cart=JSON.parse(lsGet('porcelain-cart')||'[]')}catch(e){cart=[]}
 
@@ -159,7 +159,7 @@ function render(){
   const list=all.filter(p=>(!grp||p.group===grp)&&(!fb||sp(p).body===fb)&&(!q||[p.name,p.code,p.loc,p.group,`${p.len}x${p.wid}`,...Object.values(sp(p))].join(' ').toLowerCase().includes(q)));
   $('#scope').textContent=grp?'Showing '+grp:'All sheets';
   $('#rows').innerHTML=list.slice(0,600).map(p=>{const b=stock(p);return `<tr>
-    <td class="first"><div class="tile">${swatch(p)}<div><button class="tname" data-info="${esc(p.id)}">${esc(p.name)}</button><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small>${specLine(p)?`<small class="spl">${esc(specLine(p))}</small>`:''}${showPrices()&&prices[p.id]!=null?`<small class="prl">${money(prices[p.id])} / m²</small>`:''}</div></div></td>
+    <td class="first"><div class="tile">${swatch(p)}<div><button class="tname" data-info="${esc(p.id)}">${esc(p.name)}</button><small>${esc([grp?'':p.group,p.code,p.loc].filter(Boolean).join(' · '))}</small>${specLine(p)?`<small class="spl">${esc(specLine(p))}</small>`:''}${isAdmin&&prices[p.id]!=null?`<small class="prl">${money(prices[p.id])} / m²</small>`:''}</div></div></td>
     <td data-l="Size (cm)" style="white-space:nowrap">${p.len&&p.wid?esc(p.len)+' × '+esc(p.wid):'—'}</td>
     <td class="n" data-l="m² / box">${f2(sqmBox(p))}</td>
     <td class="n ${p.min&&b<=p.min?'low':''}" data-l="Cartons">${f2(b)}</td>
@@ -238,7 +238,7 @@ function editDialog(p){
    <div class="two"><label>Length (cm)<input name="len" inputmode="decimal" value="${esc(p.len||'')}"></label><label>Width (cm)<input name="wid" inputmode="decimal" value="${esc(p.wid||'')}"></label><label>Pieces / carton<input name="pcs" inputmode="decimal" value="${esc(p.pcs||'')}"></label></div>
    <div class="two"><label>m² per carton<input name="sqmBox" inputmode="decimal" value="${p.sqmBox>0?esc(p.sqmBox):''}" placeholder="auto"></label><label>Cartons in stock now<input name="boxes" inputmode="numeric" value="${n?0:esc(stock(p))}"></label><label>Warn below (cartons)<input name="min" inputmode="numeric" value="${esc(p.min||'')}"></label></div>
    <div class="picbox"><span>Picture</span><div class="picrow"><div class="picprev" id="pp"></div><div class="picbtns"><label class="btn">Take or choose photo<input type="file" id="pf" accept="image/*" hidden></label><button type="button" class="btn" id="prm">Remove picture</button></div></div><small id="pmsg"></small></div>
-   <label>Price per m² (EGP), only you and team admins see it<input name="price" inputmode="decimal" value="${prices[p.id]!=null?esc(prices[p.id]):''}" placeholder="e.g. 650"></label>
+   <label>Price per m² (EGP), only you see it in the stock<input name="price" inputmode="decimal" value="${prices[p.id]!=null?esc(prices[p.id]):''}" placeholder="e.g. 650"></label>
    <details class="specbox"${Object.keys(sp(p)).length?'':' open'}><summary>Specifications</summary><div class="two">
     ${SPEC.map(([k,l])=>`<label>${esc(l)}<input name="sp_${k}" value="${esc(sp(p)[k]||'')}"${k==='body'?' list="bodyList"':k==='rectified'?' list="ynList"':''}></label>`).join('')}
     <datalist id="bodyList">${BODIES.map(b=>`<option value="${b}">`).join('')}</datalist><datalist id="ynList"><option value="Yes"><option value="No"></datalist></div></details>
