@@ -67,7 +67,7 @@ const picEnt=p=>(pics.map||{})[(nrm(p.group)+'|'+nrm(p.name)).toLowerCase()];
 const picOf=p=>{const e=picEnt(p);return e?e[0]:null};
 const ownPic=p=>p.pic&&p.pic!=='none'?p.pic:'';
 const bigSrc=p=>{if(ownPic(p))return ownPic(p);if(p.pic==='none')return'';const k=picOf(p);return k&&/^k\d+$/.test(k)?`l-${k}.jpg`:''};
-const code=o=>String(o||'').toUpperCase();
+const code=o=>{const c=String(o||'').toUpperCase();return /^\d+$/.test(c)?'#'+c:c};
 const SPEC=[['body','Body'],['family','Type'],['finish','Finish'],['use','Use'],['rectified','Rectified'],['thickness','Thickness (mm)'],['appearance','Look'],['absorption','Water absorption group'],['slip','Slip resistance'],['boxKg','Carton weight (kg)'],['palletBoxes','Cartons per pallet'],['ean','Barcode (EAN)'],['source','Source'],['url','Maker page']];
 const BODIES=['Colour body','Standard body','White body','Red body','Full body'];
 const sp=p=>p.specs||{};
